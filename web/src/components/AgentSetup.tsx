@@ -5,7 +5,7 @@ import { api } from '../api';
 interface TaskState { state: 'idle' | 'running' | 'success' | 'error'; message?: string; url?: string; code?: string }
 interface SetupStatus {
   kiro: { installed: boolean; loggedIn: boolean; account: string | null; login: TaskState; install: TaskState };
-  gemini: { bundled: boolean; hasKey: boolean; keyFromEnv: boolean };
+  gemini: { bundled: boolean; hasKey: boolean; keyFromEnv: boolean; server: string; serverIsDefault: boolean; serverFromEnv: boolean };
 }
 
 interface AgentModel { id: string; name: string; description?: string; contextTokens?: number; rate?: number }
@@ -123,6 +123,29 @@ export function KiroSetup() {
   );
 }
 
+/** The AI server every Gemini call goes through (a setting; empty = the default address). */
+function GeminiServerField({ server, isDefault, fromEnv }: { server: string; isDefault: boolean; fromEnv: boolean }) {
+  const qc = useQueryClient();
+  const [url, setUrl] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (u: string) => api.put('/agent/gemini/server', { url: u }),
+    onSuccess: () => { setUrl(null); qc.invalidateQueries({ queryKey: ['agent-setup'] }); qc.invalidateQueries({ queryKey: ['agent-models'] }); },
+  });
+  const value = url ?? server;
+  return (
+    <div className="space-y-1 text-sm">
+      <label className="block text-zinc-600">כתובת שרת ה-AI {isDefault ? '(ברירת מחדל)' : '(מותאמת)'}</label>
+      <div className="flex max-w-xl gap-2">
+        <input className="input" dir="ltr" type="text" value={value} disabled={fromEnv} onChange={e => setUrl(e.target.value)} autoComplete="off" spellCheck={false} />
+        <button className="btn" disabled={fromEnv || save.isPending || value.trim() === server} onClick={() => save.mutate(value.trim())}>{save.isPending ? 'בודק…' : 'שמור'}</button>
+        {!isDefault && !fromEnv && <button className="btn" disabled={save.isPending} onClick={() => save.mutate('')}>ברירת מחדל</button>}
+      </div>
+      <p className="text-xs text-zinc-500">כל הקריאות ל-Gemini, והמפתח, נשלחות רק לשרת הזה, והוא מעביר אותן לגוגל (לפי סוג המפתח){fromEnv ? '. הכתובת נקבעה במשתנה הסביבה GEMINI_SERVER' : ''}.</p>
+      {save.isError && <p className="text-red-600">{(save.error as Error).message}</p>}
+    </div>
+  );
+}
+
 /** Gemini: shipped with the app; needs only an API key, pasted once. */
 export function GeminiSetup() {
   const qc = useQueryClient();
@@ -136,9 +159,12 @@ export function GeminiSetup() {
 
   if (g.hasKey) {
     return (
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <Dot ok />Gemini מחובר עם מפתח API. אפשר לשאול בצ׳אט (✨).
-        {!g.keyFromEnv && <button className="btn btn-sm" onClick={() => remove.mutate()}>החלף מפתח</button>}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Dot ok />Gemini מחובר עם מפתח API. אפשר לשאול בצ׳אט (✨).
+          {!g.keyFromEnv && <button className="btn btn-sm" onClick={() => remove.mutate()}>החלף מפתח</button>}
+        </div>
+        <GeminiServerField server={g.server} isDefault={g.serverIsDefault} fromEnv={g.serverFromEnv} />
       </div>
     );
   }
@@ -151,10 +177,11 @@ export function GeminiSetup() {
         <li>הדביקו כאן ושמרו.</li>
       </ol>
       <div className="flex max-w-xl gap-2">
-        <input className="input" dir="ltr" type="password" placeholder="AIza…" value={key} onChange={e => setKey(e.target.value)} autoComplete="off" />
+        <input className="input" dir="ltr" type="password" placeholder="AIza… / AQ… / vx-…" value={key} onChange={e => setKey(e.target.value)} autoComplete="off" />
         <button className="btn btn-primary" disabled={!key.trim() || save.isPending} onClick={() => save.mutate(key.trim())}>שמור</button>
       </div>
       {save.isError && <p className="text-red-600">{(save.error as Error).message}</p>}
+      <GeminiServerField server={g.server} isDefault={g.serverIsDefault} fromEnv={g.serverFromEnv} />
       {!g.bundled && <p className="text-xs text-zinc-500">Gemini CLI לא נמצא בהתקנה הזו. התקנה מחדש של האפליקציה (הגרסה האחרונה) תחזיר אותו.</p>}
     </div>
   );

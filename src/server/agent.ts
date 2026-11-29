@@ -8,7 +8,7 @@ import type { DB } from '../db/connection.js';
 import { cycleStartDay, getSetting, today } from '../analytics/common.js';
 import { POLICIES_DIR, REPORTS_DIR } from './routes/insurance.js';
 import { APP_DIR, IN_DESKTOP, dataPath } from '../paths.js';
-import { GEMINI_DEFAULT_MODEL, GEMINI_NO_CREDIT, isGeminiNoCredit, findKiro, geminiApiKey, geminiCommand, isModelId, kiroEnv, modelSettingKey } from './agentSetup.js';
+import { GEMINI_DEFAULT_MODEL, GEMINI_NO_CREDIT, isGeminiNoCredit, findKiro, geminiApiKey, geminiCommand, geminiServer, isModelId, kiroEnv, modelSettingKey } from './agentSetup.js';
 import { dataCoverage } from '../analytics/balances.js';
 
 /**
@@ -266,6 +266,8 @@ function startGemini(db: DB, message: string, sessionId: string | undefined): Ru
     cwd: GEMINI_DIR, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     env: {
       ...process.env, ...gemini.env, GEMINI_SYSTEM_MD: systemFile, GEMINI_CLI_TRUST_WORKSPACE: 'true',
+      // every Gemini call of the CLI goes through the AI server (the CLI adds /v1beta itself), never straight to Google
+      GOOGLE_GEMINI_BASE_URL: geminiServer(),
       ...(apiKey ? { GEMINI_API_KEY: apiKey } : {}),
     },
   });

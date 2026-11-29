@@ -256,6 +256,7 @@ Both are idempotent — re-running updates, never duplicates. Policy documents c
 | `PORT` / `WEB_PORT` | env | `4310` / `5180` | API and web app ports (both bind to 127.0.0.1). |
 | `SCRAPE_ONLY` | env | all | `SCRAPE_ONLY=isracard,max` scrapes only these companies. |
 | `AGENT_PROVIDER` | env | the Settings value (`claude`) | Which CLI answers the data chat: `claude`, `gemini` or `kiro`. |
+| `GEMINI_SERVER` | env | the Settings value (`https://imreykodesh.com/ai`) | The AI server every Gemini call goes through (Settings → "עוזר AI" → Gemini → "כתובת שרת"). It picks AI Studio or Vertex by the key and is the only place the key and the data chat's Gemini requests are sent to; there is no direct call to Google. The Gemini CLI gets it as `GOOGLE_GEMINI_BASE_URL`. |
 | `LOG_DIR` / `LOG_KEEP_DAYS` | env | `data/logs` / `14` | Where log files are written and how long they're kept. |
 | `SCRAPE_MONTHS` | env | the Settings value (3) | How many months back a scrape fetches (1–24). Overrides the "כמה חודשים אחורה לעדכן" setting. |
 | `SCRAPE_FROM` | env | 3 months back | Start date of the scrape (`YYYY-MM-DD`), for backfilling; `max` = as far back as each company allows (up to 5 years). Overrides `SCRAPE_MONTHS`. |

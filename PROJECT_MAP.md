@@ -124,7 +124,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `crud.ts` | `registerCrud`, `toApi`, `pickColumns` |
 | `csv.ts` | `sendCsv` |
 | `agent.ts` | הצ'אט: Claude / Gemini / Kiro, ההנחיות, הכלים, SSE |
-| `agentSetup.ts` | התקנה וחיבור של Kiro / Gemini, רשימת מודלים |
+| `agentSetup.ts` | התקנה וחיבור של Kiro / Gemini, רשימת מודלים. **כתובת שרת ה-AI של Gemini** (`geminiServer()`, ברירת מחדל `https://imreykodesh.com/ai`; שרת תיווך ב-Cloudflare שבוחר AI Studio או Vertex לפי המפתח; בדיקת המפתח ורשימת המודלים עוברות ל-`<כתובת>/v1beta`, וה-Gemini CLI מקבל אותה ב-`GOOGLE_GEMINI_BASE_URL`; אין פנייה ישירה לגוגל ואין נפילה שקטה אליו). נשמרת ב-`<data>/gemini-server.txt`; כתובת ישנה (`onrender.com`, `workers.dev`, `googleapis.com`) מוחלפת בברירת המחדל |
 | `scrapeJob.ts` | משיכה מהממשק: `startScrape({ from, showBrowser, checkOnly, loginIds })`, `submitOtp` |
 | `scheduler.ts` | משיכה יומית בשעה קבועה (`scrape_time`) |
 | `appEvents.ts` | אירועים לאפליקציית הדסקטופ (`emitAppEvent`) |
@@ -216,7 +216,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | ביטוח, פנסיה, השקעות | `insurance` (+מסמכים), `pension`, `investments` (+`holdings`, `refresh`, `search`, `quote`) |
 | ייבוא דוחות | `POST reports/upload?name=` (PDF / תמונה → `data/reports`), `POST pension/import`, `POST insurance/import` (JSON). הצ'אט רשאי רק `pension/import` |
 | משיכה | `GET/POST scrape` (`{showBrowser, from}`), `POST scrape/otp`, `POST scrape/check`, `GET scrape/companies`, `GET scrape/runs`, `GET logs`, `GET browser`, `POST browser/download`, `POST pipeline` |
-| צ'אט | `GET agent`, `POST agent/chat` (SSE), `GET agent/setup`, `GET agent/models`, `PUT/DELETE agent/gemini/key`, `POST agent/kiro/install`, `POST agent/kiro/login` |
+| צ'אט | `GET agent`, `POST agent/chat` (SSE), `GET agent/setup`, `GET agent/models`, `PUT/DELETE agent/gemini/key`, `PUT agent/gemini/server` (`{url}`, ריק = ברירת המחדל; נבדק עם `GET <url>/health`; `GET agent/setup` מחזיר `gemini.server`), `POST agent/kiro/install`, `POST agent/kiro/login` |
 
 ---
 
@@ -276,7 +276,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `PORT`, `WEB_PORT` | פורטים (4310 / 5180) |
 | `ACCOUNTS_FILE` | קובץ פרטי הכניסה |
 | `SCRAPE_FROM` (`YYYY-MM-DD` / `max`), `SCRAPE_MONTHS`, `SCRAPE_ONLY`, `SHOW_BROWSER`, `SCHEDULE` | משיכה |
-| `AGENT_PROVIDER`, `CLAUDE_PATH`, `KIRO_PATH`, `GEMINI_API_KEY` | הצ'אט |
+| `AGENT_PROVIDER`, `CLAUDE_PATH`, `KIRO_PATH`, `GEMINI_API_KEY`, `GEMINI_SERVER` (כתובת שרת ה-AI; גובר על ההגדרה) | הצ'אט |
 | `LOG_DIR`, `LOG_KEEP_DAYS`, `LOG_LEVEL` | יומן |
 | `POLICIES_DIR`, `REPORTS_DIR`, `BROWSER_DIR`, `CATEGORY_API_URL` | תיקיות ושירותים |
 | `HOUSEHOLD_HOME`, `HOUSEHOLD_APP_DIR`, `HOUSEHOLD_DESKTOP`, `HOUSEHOLD_WEB_DIST`, `HOUSEHOLD_MCP_SCRIPT`, `HOUSEHOLD_GEMINI_SCRIPT`, `HOUSEHOLD_IMPORT_FROM`, `HOUSEHOLD_API`, `HOUSEHOLD_DOC_MODE`, `HOUSEHOLD_POLICIES_DIR`, `HOUSEHOLD_REPORTS_DIR` | פנימיים לדסקטופ ולצ'אט |

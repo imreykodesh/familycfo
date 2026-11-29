@@ -183,6 +183,61 @@ export function geminiApiKey(): string | null {
   try { return readFileSync(GEMINI_KEY_FILE(), 'utf8').trim() || null; } catch { return null; }
 }
 
+/**
+ * The AI server every Gemini call goes through, and only through it (a Cloudflare worker that picks AI Studio or
+ * Vertex by the key it gets). The key is sent exactly as it would be sent to Google (x-goog-api-key); the Google-format
+ * paths are under `<address>/v1beta`. The Gemini CLI gets the same address in GOOGLE_GEMINI_BASE_URL (agent.ts).
+ * There is no fallback to Google: when the server doesn't answer, the user gets a clear error.
+ */
+export const GEMINI_SERVER_DEFAULT = 'https://imreykodesh.com/ai';
+/** Hosts an older setup may have saved (Render, Google, workers.dev): replaced by the default. */
+const OLD_GEMINI_HOSTS = /(^|\.)(onrender\.com|workers\.dev|googleapis\.com)$/i;
+
+/** A clean https address without a trailing slash, or null when the text can't be used. Old hosts → the default. */
+export function normalizeGeminiServer(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim();
+  if (!text || text.length > 300) return null;
+  let u: URL;
+  try { u = new URL(text); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password) return null;
+  if (OLD_GEMINI_HOSTS.test(u.hostname)) return GEMINI_SERVER_DEFAULT;
+  return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+}
+
+const GEMINI_SERVER_FILE = () => dataPath('gemini-server.txt');
+
+/** The AI server address: GEMINI_SERVER env, else the one saved in the app, else the default. */
+export function geminiServer(): string {
+  const fromEnv = normalizeGeminiServer(process.env.GEMINI_SERVER);
+  if (fromEnv) return fromEnv;
+  try { return normalizeGeminiServer(readFileSync(GEMINI_SERVER_FILE(), 'utf8')) ?? GEMINI_SERVER_DEFAULT; } catch { return GEMINI_SERVER_DEFAULT; }
+}
+
+/** The base of the Google-format paths. */
+export const geminiBase = () => `${geminiServer()}/v1beta`;
+
+function saveGeminiServer(url: string | null): void {
+  for (const k of modelCache.keys()) if (k.startsWith('gemini:')) modelCache.delete(k);
+  const file = GEMINI_SERVER_FILE();
+  if (!url || url === GEMINI_SERVER_DEFAULT) { rmSync(file, { force: true }); return; }
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, url);
+}
+
+/** GET <address>/health must answer {"status":"ok"}. Returns a Hebrew error, or null when it is fine. */
+async function checkGeminiServer(url: string): Promise<string | null> {
+  const host = new URL(url).host;
+  try {
+    const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(10_000) });
+    const j = await res.json().catch(() => null) as { status?: unknown } | null;
+    if (!res.ok || j?.status !== 'ok') return `השרת ${host} לא ענה כראוי (בדיקת החיים נכשלה)`;
+    return null;
+  } catch {
+    return `השרת ${host} לא עונה. בדקו את הכתובת ואת החיבור לאינטרנט (או סינון)`;
+  }
+}
+
 function saveGeminiKey(key: string | null): void {
   for (const k of modelCache.keys()) if (k.startsWith('gemini:')) modelCache.delete(k);
   const file = GEMINI_KEY_FILE();
@@ -212,11 +267,11 @@ export const isGeminiNoCredit = (text: string) => /prepayment credits|credits ar
  */
 async function checkGeminiKey(key: string): Promise<'ok' | 'invalid' | 'offline' | string> {
   try {
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
+    const res = await fetch(`${geminiBase()}/models?pageSize=1`, {
       headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(15_000),
     });
     if (res.ok) {
-      const ask = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_DEFAULT_MODEL}:generateContent`, {
+      const ask = await fetch(`${geminiBase()}/models/${GEMINI_DEFAULT_MODEL}:generateContent`, {
         method: 'POST', headers: { 'x-goog-api-key': key, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20_000),
         body: JSON.stringify({ contents: [{ parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens: 1 } }),
       }).catch(() => null);
@@ -336,7 +391,7 @@ async function geminiModels(force: boolean): Promise<ModelList> {
   if (!key) return { models: [], defaultModel: null, error: 'הזינו מפתח Gemini כדי לראות את המודלים' };
   return cached(`gemini:${key.slice(-6)}`, force, async () => {
     try {
-      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', {
+      const res = await fetch(`${geminiBase()}/models?pageSize=1000`, {
         headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(20_000),
       });
       if (!res.ok) return { models: [], defaultModel: null, error: `Google לא החזירה את רשימת המודלים (${res.status})` };
@@ -349,7 +404,7 @@ async function geminiModels(force: boolean): Promise<ModelList> {
         .sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }));
       return { models, defaultModel: GEMINI_DEFAULT_MODEL, source: 'api' };
     } catch {
-      return { models: [], defaultModel: null, error: 'אין חיבור ל-Google כרגע' };
+      return { models: [], defaultModel: null, error: `אין חיבור לשרת ה-AI (${new URL(geminiServer()).host}) כרגע` };
     }
   });
 }
@@ -390,7 +445,7 @@ export function agentSetupRoutes(app: FastifyInstance): void {
     const gemini = geminiCommand();
     return {
       kiro: { ...(await kiroStatus(force)), login: kiroLogin, install: kiroInstall },
-      gemini: { bundled: gemini.command !== 'gemini', hasKey: !!geminiApiKey(), keyFromEnv: !!process.env.GEMINI_API_KEY },
+      gemini: { bundled: gemini.command !== 'gemini', hasKey: !!geminiApiKey(), keyFromEnv: !!process.env.GEMINI_API_KEY, server: geminiServer(), serverIsDefault: geminiServer() === GEMINI_SERVER_DEFAULT, serverFromEnv: !!normalizeGeminiServer(process.env.GEMINI_SERVER) },
     };
   });
 
@@ -414,6 +469,16 @@ export function agentSetupRoutes(app: FastifyInstance): void {
     if (check !== 'ok' && check !== 'offline') return reply.code(400).send({ error: check });
     saveGeminiKey(key);
     return { ok: true, verified: check === 'ok' };
+  });
+  // The AI server of the Gemini calls: checked with its /health first; empty / null = the default address.
+  app.put('/api/agent/gemini/server', async (req, reply) => {
+    const raw = (req.body as { url?: unknown } | null)?.url;
+    const url = raw === null || raw === undefined || String(raw).trim() === '' ? GEMINI_SERVER_DEFAULT : normalizeGeminiServer(raw);
+    if (!url) return reply.code(400).send({ error: `כתובת השרת לא תקינה. היא חייבת להתחיל ב-https:// (למשל ${GEMINI_SERVER_DEFAULT})` });
+    const bad = await checkGeminiServer(url);
+    if (bad) return reply.code(400).send({ error: bad });
+    saveGeminiServer(url);
+    return { ok: true, server: geminiServer() };
   });
   app.delete('/api/agent/gemini/key', async () => { saveGeminiKey(null); return { ok: true }; });
 }
