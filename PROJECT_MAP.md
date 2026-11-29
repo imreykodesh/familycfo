@@ -124,7 +124,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `crud.ts` | `registerCrud`, `toApi`, `pickColumns` |
 | `csv.ts` | `sendCsv` |
 | `agent.ts` | הצ'אט: Claude / Gemini / Kiro, ההנחיות, הכלים, SSE |
-| `agentSetup.ts` | התקנה וחיבור של Kiro / Gemini, רשימת מודלים. **כתובת שרת ה-AI של Gemini** (`geminiServer()`, ברירת מחדל `https://imreykodesh.com/ai`; שרת תיווך ב-Cloudflare שבוחר AI Studio או Vertex לפי המפתח; בדיקת המפתח ורשימת המודלים עוברות ל-`<כתובת>/v1beta`, וה-Gemini CLI מקבל אותה ב-`GOOGLE_GEMINI_BASE_URL`; אין פנייה ישירה לגוגל ואין נפילה שקטה אליו). נשמרת ב-`<data>/gemini-server.txt`; כתובת ישנה (`onrender.com`, `workers.dev`, `googleapis.com`) מוחלפת בברירת המחדל |
+| `agentSetup.ts` | התקנה וחיבור של Kiro / Gemini, רשימת מודלים. **כתובת שרת ה-AI של Gemini** (`geminiServer()`, ברירת מחדל `https://imreykodesh.com/ai`; שרת תיווך ב-Cloudflare שבוחר AI Studio או Vertex לפי המפתח; בדיקת המפתח ורשימת המודלים עוברות ל-`<כתובת>/v1beta`, וה-Gemini CLI מקבל אותה ב-`GOOGLE_GEMINI_BASE_URL`; אין פנייה ישירה לגוגל ואין נפילה שקטה אליו). נשמרת ב-`<data>/gemini-server.txt`; כתובת ישנה (`onrender.com`, `workers.dev`, `googleapis.com`, `ai.imreykodesh.com`) מוחלפת אוטומטית בברירת המחדל |
 | `scrapeJob.ts` | משיכה מהממשק: `startScrape({ from, showBrowser, checkOnly, loginIds })`, `submitOtp` |
 | `scheduler.ts` | משיכה יומית בשעה קבועה (`scrape_time`) |
 | `appEvents.ts` | אירועים לאפליקציית הדסקטופ (`emitAppEvent`) |

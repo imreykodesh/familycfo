@@ -295,10 +295,13 @@ function startGemini(db: DB, message: string, sessionId: string | undefined): Ru
         errors.push(String(ev.message ?? ''));
       } else if (ev.type === 'result') {
         const raw = ev.status === 'error' ? readableError(String(ev.error?.message || errors.join('\n') || 'error')) : null;
+        const allErr = `${raw ?? ''}\n${errors.join('\n')}`;
         emit({ type: 'done', sessionId: session,
           error: !raw ? null
-            : /API key not valid|API_KEY_INVALID/i.test(raw) ? 'מפתח Gemini לא תקין. החליפו אותו בהגדרות ← עוזר AI'
-            : isGeminiNoCredit(raw) || isGeminiNoCredit(errors.join('\n')) ? GEMINI_NO_CREDIT
+            : /API key not valid|API_KEY_INVALID|UNAUTHENTICATED|"code":\s*401/i.test(allErr) ? 'מפתח Gemini לא תקין. החליפו אותו בהגדרות ← עוזר AI'
+            : isGeminiNoCredit(allErr) ? GEMINI_NO_CREDIT
+            : /Google API Error:\s*403|PERMISSION_DENIED|"code":\s*403/i.test(allErr)
+              ? 'שגיאת מפתח, הרשאה או חיוב (403) מול Google / Vertex — זו אינה חסימת נטפרי. בדקו את המפתח וההרשאות בהגדרות ← עוזר AI'
             : /exhausted your daily quota|quota|RESOURCE_EXHAUSTED|429/i.test(raw)
               ? 'נגמרה המכסה היומית החינמית של המפתח למודל הזה. בחרו מודל אחר בהגדרות ← עוזר AI ← מודל (למשל Flash), או נסו שוב מחר'
             : /not found|is not supported|NOT_FOUND|no longer available/i.test(raw) ? 'המודל שנבחר לא זמין למפתח הזה. בחרו מודל אחר בהגדרות ← עוזר AI ← מודל'

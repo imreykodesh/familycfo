@@ -177,9 +177,10 @@ export function geminiCommand(): { command: string; args: string[]; env: NodeJS.
 
 const GEMINI_KEY_FILE = () => dataPath('secrets', 'gemini-api-key');
 
-/** The Gemini API key: GEMINI_API_KEY env, else the one saved in the app. */
+/** The Gemini API key: GEMINI_API_KEY env, else the one saved in the app (always trimmed). */
 export function geminiApiKey(): string | null {
-  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+  const fromEnv = process.env.GEMINI_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
   try { return readFileSync(GEMINI_KEY_FILE(), 'utf8').trim() || null; } catch { return null; }
 }
 
@@ -190,8 +191,8 @@ export function geminiApiKey(): string | null {
  * There is no fallback to Google: when the server doesn't answer, the user gets a clear error.
  */
 export const GEMINI_SERVER_DEFAULT = 'https://imreykodesh.com/ai';
-/** Hosts an older setup may have saved (Render, Google, workers.dev): replaced by the default. */
-const OLD_GEMINI_HOSTS = /(^|\.)(onrender\.com|workers\.dev|googleapis\.com)$/i;
+/** Hosts an older setup may have saved (Render, Google, workers.dev, blocked ai.imreykodesh.com): replaced by the default. */
+const OLD_GEMINI_HOSTS = /^(?:ai\.imreykodesh\.com|(?:.+\.)?(?:onrender\.com|workers\.dev|googleapis\.com))$/i;
 
 /** A clean https address without a trailing slash, or null when the text can't be used. Old hosts → the default. */
 export function normalizeGeminiServer(raw: unknown): string | null {
@@ -211,7 +212,19 @@ const GEMINI_SERVER_FILE = () => dataPath('gemini-server.txt');
 export function geminiServer(): string {
   const fromEnv = normalizeGeminiServer(process.env.GEMINI_SERVER);
   if (fromEnv) return fromEnv;
-  try { return normalizeGeminiServer(readFileSync(GEMINI_SERVER_FILE(), 'utf8')) ?? GEMINI_SERVER_DEFAULT; } catch { return GEMINI_SERVER_DEFAULT; }
+  const file = GEMINI_SERVER_FILE();
+  try {
+    const raw = readFileSync(file, 'utf8').trim();
+    const normalized = normalizeGeminiServer(raw);
+    if (!normalized) return GEMINI_SERVER_DEFAULT;
+    // Automatically persist migration when an older blocked/legacy host was saved on disk
+    if (normalized === GEMINI_SERVER_DEFAULT && raw !== GEMINI_SERVER_DEFAULT) {
+      try { rmSync(file, { force: true }); } catch { /* ignore cleanup error */ }
+    }
+    return normalized;
+  } catch {
+    return GEMINI_SERVER_DEFAULT;
+  }
 }
 
 /** The base of the Google-format paths. */
@@ -225,13 +238,13 @@ function saveGeminiServer(url: string | null): void {
   writeFileSync(file, url);
 }
 
-/** GET <address>/health must answer {"status":"ok"}. Returns a Hebrew error, or null when it is fine. */
-async function checkGeminiServer(url: string): Promise<string | null> {
+/** GET <address>/health must answer HTTP 200 with valid JSON {"status":"ok"} (catches NetFree 418 / HTML pages). */
+export async function checkGeminiServer(url: string): Promise<string | null> {
   const host = new URL(url).host;
   try {
     const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(10_000) });
     const j = await res.json().catch(() => null) as { status?: unknown } | null;
-    if (!res.ok || j?.status !== 'ok') return `השרת ${host} לא ענה כראוי (בדיקת החיים נכשלה)`;
+    if (res.status !== 200 || !j || j.status !== 'ok') return `השרת ${host} לא ענה כראוי (בדיקת החיים נכשלה)`;
     return null;
   } catch {
     return `השרת ${host} לא עונה. בדקו את הכתובת ואת החיבור לאינטרנט (או סינון)`;
@@ -241,9 +254,10 @@ async function checkGeminiServer(url: string): Promise<string | null> {
 function saveGeminiKey(key: string | null): void {
   for (const k of modelCache.keys()) if (k.startsWith('gemini:')) modelCache.delete(k);
   const file = GEMINI_KEY_FILE();
-  if (!key) { rmSync(file, { force: true }); return; }
+  const trimmed = key?.trim() || null;
+  if (!trimmed) { rmSync(file, { force: true }); return; }
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, key, { mode: 0o600 });
+  writeFileSync(file, trimmed, { mode: 0o600 });
   try { chmodSync(file, 0o600); } catch { /* Windows: the user's own profile folder */ }
 }
 
@@ -257,37 +271,82 @@ export function cleanGeminiKey(raw: string): string {
     .replace(/\s+/g, '');
 }
 
+/** Generic key format check: 20–400 printable ASCII chars with no whitespace (accepts AIza…, AQ…, vx-…, password:key, sk-…). */
+export const isValidGeminiKey = (key: string): boolean => /^[\x21-\x7e]{20,400}$/.test(key);
+
 /** What the chat / the settings say when the key's Google project has no prepaid credit left (HTTP 402). */
 export const GEMINI_NO_CREDIT = 'המפתח תקין, אבל ביתרת התשלום מראש (Prepay) של חשבון החיוב שלו ב-Google אין כסף, ולכן Google לא עונה. הזיכוי של התקופה החינמית של Google Cloud (300$) לא משלם על Gemini API. אפשר ליצור ב-aistudio.google.com/apikey מפתח בפרויקט בלי חשבון חיוב (המסלול החינמי, עם מגבלה יומית) ולהחליף אותו בהגדרות ← עוזר AI, או להוסיף כסף ב-aistudio.google.com/billing';
 export const isGeminiNoCredit = (text: string) => /prepayment credits|credits are depleted|"code":\s*402/i.test(text);
 
 /**
- * Ask Google whether the key works: the model list (free), then a one-word question to the default model — the list
- * answers even when the project can't pay for answers (prepaid credit used up).
+ * Explain a non-200 error from the Gemini relay (AI Studio or Vertex).
+ * HTTP 403 / Google API Error: 403 is always a key / permission / billing error — never a NetFree block.
  */
-async function checkGeminiKey(key: string): Promise<'ok' | 'invalid' | 'offline' | string> {
+export function explainGeminiApiError(status: number, body: string): 'invalid' | string {
+  if (status === 402 || isGeminiNoCredit(body)) return GEMINI_NO_CREDIT;
+  if (/API_KEY_INVALID|API key not valid|API key expired|UNAUTHENTICATED/i.test(body) || status === 401) return 'invalid';
+  if (/SERVICE_DISABLED|has not been used|is disabled/i.test(body)) {
+    return 'המפתח תקין, אבל ה-Gemini API לא מופעל בפרויקט שלו ב-Google. בדקו שהשירות מופעל או צרו מפתח חדש';
+  }
+  if (/location is not supported|FAILED_PRECONDITION/i.test(body)) return 'Google לא מאפשרת את ה-Gemini API מהמיקום הזה';
+  if (status === 403 || /Google API Error:\s*403|PERMISSION_DENIED/i.test(body)) {
+    return 'שגיאת מפתח, הרשאה או חיוב (403) מול Google / Vertex — זו אינה חסימת נטפרי. בדקו שהמפתח תקין, ללא הגבלות, ושחשבון החיוב וההרשאות מופעלים.';
+  }
+  if (status === 418 || /<!doctype html|<html/i.test(body)) {
+    return `השרת (${new URL(geminiServer()).host}) החזיר תגובה לא תקינה (ייתכן חסימת סינון / נטפרי).`;
+  }
+  return `השרת החזיר שגיאה (${status}). נסו שוב בעוד רגע`;
+}
+
+/**
+ * Ask the AI server whether the key works: the model list (free, also catches HTML/filter responses), then a tiny
+ * generateContent probe (catches invalid Vertex keys, 403 billing/permission errors and 402 depleted credit).
+ * If a model returns 404 (e.g. an AI Studio alias not present on Vertex), moves on to the next model from the list.
+ */
+export async function checkGeminiKey(key: string): Promise<'ok' | 'invalid' | 'offline' | string> {
+  const trimmed = key.trim();
   try {
-    const res = await fetch(`${geminiBase()}/models?pageSize=1`, {
-      headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(15_000),
+    const res = await fetch(`${geminiBase()}/models?pageSize=100`, {
+      headers: { 'x-goog-api-key': trimmed }, signal: AbortSignal.timeout(15_000),
     });
-    if (res.ok) {
-      const ask = await fetch(`${geminiBase()}/models/${GEMINI_DEFAULT_MODEL}:generateContent`, {
-        method: 'POST', headers: { 'x-goog-api-key': key, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20_000),
+    const body = await res.text();
+    if (res.status !== 200) return explainGeminiApiError(res.status, body);
+
+    type ModelsListResp = { models?: { name?: string; supportedGenerationMethods?: string[] }[] };
+    let parsed: ModelsListResp | null = null;
+    try { parsed = JSON.parse(body) as ModelsListResp; } catch { /* non-JSON (e.g. HTML block page) */ }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.models)) {
+      return `השרת (${new URL(geminiServer()).host}) החזיר תגובה לא תקינה (לא JSON). בדקו את כתובת השרת או הסינון`;
+    }
+
+    const fromList = parsed.models
+      .filter(m => typeof m.name === 'string' && m.name.startsWith('models/gemini') && m.supportedGenerationMethods?.includes('generateContent'))
+      .map(m => m.name!.replace(/^models\//, ''));
+    const preferred = fromList.find(id => id === 'gemini-2.5-flash') ?? fromList.find(id => /flash/i.test(id)) ?? fromList[0];
+    const probeModels = [...new Set([GEMINI_DEFAULT_MODEL, preferred, ...fromList].filter((m): m is string => !!m))].slice(0, 3);
+
+    for (const model of probeModels) {
+      const ask = await fetch(`${geminiBase()}/models/${model}:generateContent`, {
+        method: 'POST', headers: { 'x-goog-api-key': trimmed, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20_000),
         body: JSON.stringify({ contents: [{ parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens: 1 } }),
       }).catch(() => null);
-      if (ask && ask.status === 402) return GEMINI_NO_CREDIT;
-      if (ask && !ask.ok && isGeminiNoCredit(await ask.text())) return GEMINI_NO_CREDIT;
-      // other answers (a used-up daily quota, a busy model) don't make the key wrong: the chat explains them
+      if (!ask) return 'ok';
+      const askBody = await ask.text();
+      if (ask.status === 200) {
+        try { JSON.parse(askBody); return 'ok'; } catch {
+          return `השרת (${new URL(geminiServer()).host}) החזיר תגובה לא תקינה (לא JSON). בדקו את כתובת השרת או הסינון`;
+        }
+      }
+      // 404 on a model not available on Vertex: try the next model instead of stopping immediately
+      if (ask.status === 404 || /Google API Error:\s*404|NOT_FOUND/i.test(askBody)) continue;
+      if (ask.status === 402 || isGeminiNoCredit(askBody)) return GEMINI_NO_CREDIT;
+      if (ask.status === 401 || /API_KEY_INVALID|API key not valid|API key expired|UNAUTHENTICATED/i.test(askBody)) return 'invalid';
+      if (ask.status === 403 || /Google API Error:\s*403|PERMISSION_DENIED/i.test(askBody)) return explainGeminiApiError(403, askBody);
+      if (ask.status === 418 || /<!doctype html|<html/i.test(askBody)) return explainGeminiApiError(ask.status, askBody);
+      // other answers (a used-up daily quota 429, a busy model 503) don't make the key wrong: the chat explains them
       return 'ok';
     }
-    const body = await res.text();
-    if (/API_KEY_INVALID|API key not valid|API key expired/i.test(body) || res.status === 401) return 'invalid';
-    if (/SERVICE_DISABLED|has not been used|is disabled/i.test(body)) {
-      return 'המפתח תקין, אבל ה-Gemini API לא מופעל בפרויקט שלו ב-Google. צרו מפתח ב-aistudio.google.com/apikey (שם הוא מופעל אוטומטית)';
-    }
-    if (/location is not supported|FAILED_PRECONDITION/i.test(body)) return 'Google לא מאפשרת את ה-Gemini API מהמיקום הזה';
-    if (res.status === 403) return 'Google חסמה את המפתח (403). ייתכן שיש לו הגבלות (לפי אתר / אפליקציה / API) — צרו מפתח בלי הגבלות';
-    return `Google החזירה שגיאה (${res.status}). נסו שוב בעוד רגע`;
+    return 'ok';
   } catch {
     return 'offline'; // no internet right now: keep the key, the chat will report it if it's wrong
   }
@@ -394,8 +453,15 @@ async function geminiModels(force: boolean): Promise<ModelList> {
       const res = await fetch(`${geminiBase()}/models?pageSize=1000`, {
         headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(20_000),
       });
-      if (!res.ok) return { models: [], defaultModel: null, error: `Google לא החזירה את רשימת המודלים (${res.status})` };
-      const j = await res.json() as { models?: { name: string; displayName?: string; description?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[] };
+      if (res.status !== 200) {
+        const body = await res.text().catch(() => '');
+        const msg = explainGeminiApiError(res.status, body);
+        return { models: [], defaultModel: null, error: msg === 'invalid' ? 'המפתח לא תקין או פג תוקף — בדקו בהגדרות ← עוזר AI' : msg };
+      }
+      const j = await res.json().catch(() => null) as { models?: { name: string; displayName?: string; description?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[] } | null;
+      if (!j || !Array.isArray(j.models)) {
+        return { models: [], defaultModel: null, error: `השרת (${new URL(geminiServer()).host}) החזיר תגובה לא תקינה (לא JSON)` };
+      }
       const models = (j.models ?? [])
         .filter(m => m.name.startsWith('models/gemini') && m.supportedGenerationMethods?.includes('generateContent'))
         // speech / image / live / embedding variants can't answer a text chat with tools
@@ -460,12 +526,12 @@ export function agentSetupRoutes(app: FastifyInstance): void {
 
   app.put('/api/agent/gemini/key', async (req, reply) => {
     const key = cleanGeminiKey(String((req.body as { key?: unknown } | null)?.key ?? ''));
-    // Google's key formats change (AIza…, newer ones with dots): accept any key-like text and let Google decide
-    if (!/^[\x21-\x7e]{20,400}$/.test(key)) {
-      return reply.code(400).send({ error: 'זה לא נראה כמו מפתח: העתיקו את המפתח כולו מ-aistudio.google.com/apikey (כפתור ההעתקה ליד המפתח)' });
+    // Accept any key format (AIza…, AQ…, vx-…, password:key, sk-…) and let the AI server route it
+    if (!isValidGeminiKey(key)) {
+      return reply.code(400).send({ error: 'זה לא נראה כמו מפתח תקין (נדרשים 20–400 תווים ללא רווחים, למשל AIza… / AQ… / vx-…)' });
     }
     const check = await checkGeminiKey(key);
-    if (check === 'invalid') return reply.code(400).send({ error: 'Google דחתה את המפתח. ודאו שהעתקתם אותו במלואו, או צרו מפתח חדש ב-aistudio.google.com/apikey' });
+    if (check === 'invalid') return reply.code(400).send({ error: 'המפתח נדחה (לא תקין או פג תוקף). ודאו שהעתקתם אותו במלואו ונסו שוב' });
     if (check !== 'ok' && check !== 'offline') return reply.code(400).send({ error: check });
     saveGeminiKey(key);
     return { ok: true, verified: check === 'ok' };
