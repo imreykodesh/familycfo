@@ -55,8 +55,8 @@ async function main(): Promise<void> {
       if (event.keys.includes('scrape_time')) scheduler.reschedule();
       return;
     }
-    // the OTP request always notifies: the bank waits only ~90 seconds for the code
-    const notify = event.type === 'otp' || (event.type === 'scrape-end' && event.mode === 'scrape' && enabled('notify_scrape'));
+    // the OTP request and the bot check always notify: the bank waits only ~90 seconds for the code, the check 5 minutes
+    const notify = event.type === 'otp' || event.type === 'bot-check' || (event.type === 'scrape-end' && event.mode === 'scrape' && enabled('notify_scrape'));
     send({ type: 'event', event, notify });
     if (event.type === 'scrape-end' && event.mode === 'scrape') sendAlerts();
   });

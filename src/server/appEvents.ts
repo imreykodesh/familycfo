@@ -5,6 +5,8 @@
 export type AppEvent =
   | { type: 'scrape-start'; mode: 'scrape' | 'check' }
   | { type: 'otp'; company: string }
+  /** the site waits for the user to pass its "I'm not a robot" check in the browser window */
+  | { type: 'bot-check'; company: string }
   | { type: 'scrape-end'; mode: 'scrape' | 'check'; status: 'done' | 'failed'; newTransactions: number; failed: string[]; error: string | null }
   | { type: 'settings'; keys: string[] };
 

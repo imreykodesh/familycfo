@@ -29,11 +29,13 @@ export interface ScrapeJobState {
   companies: ScrapeCompanyState[];
   /** the bank is waiting for an OTP code */
   otp: { company: string; requestedAt: string } | null;
+  /** the site shows its "I'm not a robot" check in the browser window and waits for the user */
+  botCheck: { company: string; since: string } | null;
   newTransactions: number;
   error: string | null;
 }
 
-const idle = (): ScrapeJobState => ({ mode: 'scrape', status: 'idle', startedAt: null, finishedAt: null, companies: [], otp: null, newTransactions: 0, error: null });
+const idle = (): ScrapeJobState => ({ mode: 'scrape', status: 'idle', startedAt: null, finishedAt: null, companies: [], otp: null, botCheck: null, newTransactions: 0, error: null });
 let state: ScrapeJobState = idle();
 let answerOtp: ((code: string) => void) | null = null;
 
@@ -88,9 +90,13 @@ export async function startScrape(db: DB, opts: StartOptions = {}): Promise<Scra
       }),
       onProgress: event => {
         if (event.type === 'start') setCompany(event.company, { status: 'running' });
-        else {
+        else if (event.type === 'bot_check') {
+          state.botCheck = event.active ? { company: event.company, since: new Date().toISOString() } : null;
+          if (event.active) emitAppEvent({ type: 'bot-check', company: event.company });
+        } else {
           // a bank that ended (e.g. timed out) no longer needs its code
           if (state.otp?.company === event.company) clearOtp();
+          if (state.botCheck?.company === event.company) state.botCheck = null;
           setCompany(event.company, event.success
             ? { status: 'done', newTransactions: event.newTransactions }
             : { status: 'failed', error: event.errorMessage || event.errorType || 'error',

@@ -129,6 +129,8 @@ function onServerMessage(child: ChildProcess, msg: ServerMessage): void {
         if (e.mode === 'scrape') setScraping(true);
       } else if (e.type === 'otp') {
         notify(`${companyName(e.company)} מבקש קוד אימות`, 'הקוד נשלח אליך ב-SMS. יש להזין אותו באפליקציה תוך דקה וחצי.', '/', 'critical');
+      } else if (e.type === 'bot-check') {
+        notify(`${companyName(e.company)} מבקשת לאשר שאתם לא רובוט`, 'בחלון הדפדפן שנפתח סמנו "אני לא רובוט" (ואם מופיעות תמונות, פתרו אותן) תוך 5 דקות. העדכון ימשיך לבד.', '/', 'critical');
       } else if (e.type === 'scrape-end' && e.mode === 'check') {
         // a login check from the onboarding / settings screen: the page shows the result itself
       } else if (e.type === 'scrape-end') {

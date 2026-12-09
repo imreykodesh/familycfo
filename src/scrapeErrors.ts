@@ -18,12 +18,33 @@ interface Rule { test: (type: string, text: string) => boolean; explain: ScrapeE
 
 const has = (re: RegExp) => (_: string, text: string) => re.test(text);
 
+/** A bot check's page: Radware Bot Manager (Max) puts `ssk=botmanager_support@radware.com` in the URL and shows an hCaptcha. */
+export const isBotCheckUrl = (url: string): boolean => /[?&]ssk=botmanager|radware\.com|perfdrive\.com/i.test(url);
+const BOT_CHECK_TEXT = /[?&]ssk=botmanager|radware|perfdrive|you are a bot|לא רובוט/i;
+/**
+ * The bank's own words for a wrong user / password. Mizrahi says "פרטי ההזדהות שהזנת שגויים", which the scraper
+ * library doesn't recognise (it waits for its change-password URL and reports a TIMEOUT).
+ */
+const WRONG_LOGIN_TEXT = /(?:סיסמה|פרטים|פרטי (?:ה)?(?:הזדהות|כניסה|התחברות)|שם משתמש או סיסמה)(?: שהזנת| שהוזנו)? שגוי|invalid (?:user|password)/i;
+
+/**
+ * The failure's real type when the scraper reported something vaguer: the bank's page said the login details are
+ * wrong → INVALID_PASSWORD; the page was a bot check → BOT_CHECK. Otherwise the scraper's own type.
+ */
+export function refineErrorType(errorType: string | null | undefined, pageState?: string | null): string | undefined {
+  const type = errorType ?? undefined;
+  if (type === 'INVALID_PASSWORD' || type === 'CHANGE_PASSWORD' || type === 'ACCOUNT_BLOCKED') return type;
+  if (pageState && WRONG_LOGIN_TEXT.test(pageState)) return 'INVALID_PASSWORD';
+  if (pageState && BOT_CHECK_TEXT.test(pageState)) return 'BOT_CHECK';
+  return type;
+}
+
 // the scraper's own login verdicts first; then message patterns, which explain a GENERIC / EXCEPTION better than its type
 const RULES: Rule[] = [
   {
     test: type => type === 'INVALID_PASSWORD',
     explain: { kind: 'login', retry: false, title: 'שם משתמש או סיסמה שגויים',
-      hint: 'בדקו את פרטי ההתחברות (הגדרות ← חשבונות בנק וכרטיסי אשראי) מול האתר של הבנק. אחרי כמה ניסיונות שגויים הבנק עלול לחסום את המשתמש.' },
+      hint: 'בדקו את פרטי ההתחברות (הגדרות ← חשבונות בנק וכרטיסי אשראי) מול האתר של הבנק. החלפתם סיסמה באתר הבנק? עדכנו אותה גם כאן. אל תנסו שוב לפני התיקון: אחרי כמה ניסיונות שגויים הבנק עלול לחסום את המשתמש.' },
   },
   {
     test: type => type === 'CHANGE_PASSWORD',
@@ -34,6 +55,11 @@ const RULES: Rule[] = [
     test: type => type === 'ACCOUNT_BLOCKED',
     explain: { kind: 'login', retry: false, title: 'המשתמש חסום באתר הבנק',
       hint: 'פנו לבנק או לחברת האשראי כדי לשחרר את החסימה, ורק אחר כך נסו שוב (ניסיונות נוספים עלולים להאריך אותה).' },
+  },
+  {
+    test: (type, text) => type === 'BOT_CHECK' || BOT_CHECK_TEXT.test(text),
+    explain: { kind: 'site', retry: true, title: 'האתר ביקש לאשר שאתם לא רובוט',
+      hint: 'האתר חוסם דפדפן שנפתח אוטומטית ומציג בדיקת "אני לא רובוט". סמנו "הצג חלון דפדפן בזמן העדכון", לחצו "עדכון נתונים", וכשהחלון של האתר נפתח סמנו בו "אני לא רובוט" (ואם מופיעות תמונות, פתרו אותן). העדכון ממשיך לבד אחרי האישור, והמחשב שומר את האישור לפעמים הבאות.' },
   },
   {
     test: has(/could not find (chrome|chromium|expected browser)|executablePath|browser was not found|failed to launch the browser/i),
@@ -94,11 +120,8 @@ const UNKNOWN: ScrapeErrorExplanation = {
 };
 
 export function explainScrapeError(errorType: string | null | undefined, errorMessage?: string | null, pageState?: string | null): ScrapeErrorExplanation {
-  const type = (errorType ?? '').toUpperCase();
+  // the bank's own page text is the best clue for a wrong password or a bot check reported as a timeout / generic error
+  const type = (refineErrorType(errorType, pageState) ?? '').toUpperCase();
   const text = `${errorMessage ?? ''}\n${pageState ?? ''}`;
-  // the bank's own page text is the best clue for a wrong password reported as a generic error
-  if (/סיסמה שגויה|פרטים שגויים|פרטי ההזדהות שגויים|שם משתמש או סיסמה|invalid (user|password)/i.test(pageState ?? '')) {
-    return RULES.find(r => r.explain.title === 'שם משתמש או סיסמה שגויים')!.explain;
-  }
   return RULES.find(r => r.test(type, text))?.explain ?? UNKNOWN;
 }

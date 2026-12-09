@@ -2,8 +2,11 @@ import { createScraper, CompanyTypes } from 'israeli-bank-scrapers';
 import { getDb, type DB } from './db/connection.js';
 import { saveScrapedAccount, recordScrapeRun } from './db/ingestRepo.js';
 import * as readline from 'readline';
+import { mkdirSync } from 'fs';
 import type { Page } from 'puppeteer';
 import { findBrowser, NO_BROWSER } from './browser.js';
+import { dataPath } from './paths.js';
+import { isBotCheckUrl, refineErrorType } from './scrapeErrors.js';
 
 interface AccountConfig {
   companyId: keyof typeof CompanyTypes;
@@ -29,7 +32,57 @@ export interface ScrapeHooks {
 }
 export type ScrapeProgress =
   | { type: 'start'; company: string }
+  /** the site shows its "are you a bot" check in the visible window (active), or moved on from it */
+  | { type: 'bot_check'; company: string; active: boolean }
   | { type: 'done'; company: string; success: boolean; newTransactions: number; errorType?: string; errorMessage?: string };
+
+/**
+ * Sites behind a bot check that blocks a browser the app controls (Radware's hCaptcha on Max, since Dec 2026): the
+ * login page to open before the scraper's own login, and what shows once it loaded. These companies get a browser
+ * profile of their own that is kept between scrapes (`browserProfileDir`), so a check the user passed is remembered.
+ */
+export const BOT_CHECK_SITES: Partial<Record<string, { url: string; ready: string }>> = {
+  max: { url: 'https://www.max.co.il/login', ready: '.personal-area > a.go-to-personal-area' },
+};
+/** How long a visible window waits for the person at the computer to pass a bot check. */
+export const BOT_CHECK_WAIT_MS = 5 * 60_000;
+/** The kept browser profile of a company in BOT_CHECK_SITES: <data>/browser-profiles/<company>. */
+export const browserProfileDir = (company: string) => dataPath('browser-profiles', company);
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Polls `test` every 250ms; true once it holds, false after `ms`. */
+async function waitFor(test: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await test()) return true;
+    if (Date.now() >= end) return false;
+    await sleep(250);
+  }
+}
+
+/**
+ * Opens the site's login page before the scraper does. When the bot check shows: a visible window waits (up to
+ * BOT_CHECK_WAIT_MS) for the person at the computer to pass it; a hidden one can't be answered, so the login is made
+ * to fail within seconds instead of the 2-minute timeout. Never throws: the library doesn't close the browser when
+ * preparePage throws, and the scraper's own login reports whatever is still wrong.
+ */
+async function passBotCheck(page: Page, site: { url: string; ready: string }, visible: boolean): Promise<void> {
+  try {
+    await page.goto(site.url, { waitUntil: 'domcontentloaded' });
+    const loadedAt = Date.now();
+    // the check takes over a second or two after the page loads; a login page that shows and stays put passed it
+    await waitFor(async () => isBotCheckUrl(page.url())
+      || (Date.now() - loadedAt > 3000 && !!(await page.$(site.ready).catch(() => null))), 10_000);
+    if (!isBotCheckUrl(page.url())) return;
+    if (!visible) {
+      page.setDefaultTimeout(10_000);
+      return;
+    }
+    if (await waitFor(() => !isBotCheckUrl(page.url()), BOT_CHECK_WAIT_MS)) await sleep(2000);
+  } catch (err) {
+    console.warn('  bot check: the login page did not open:', err instanceof Error ? err.message : err);
+  }
+}
 
 async function promptOtp(): Promise<string> {
   const rl = readline.createInterface({
@@ -175,6 +228,17 @@ export async function scrapeAll(config: Config, db: DB = getDb(), hooks: ScrapeH
     hooks.onProgress?.({ type: 'start', company: account.companyId });
     const startedAt = new Date().toISOString();
     let pageStateAtClose: string | undefined;
+    // the last address of the main page, and whether it is a bot check
+    let lastUrl = '';
+    let onBotCheck = false;
+    const showBrowser = hooks.showBrowser ?? process.env.SHOW_BROWSER !== '0';
+    const botCheckSite = BOT_CHECK_SITES[account.companyId];
+    const profileArgs: string[] = [];
+    if (botCheckSite) {
+      const dir = browserProfileDir(account.companyId);
+      mkdirSync(dir, { recursive: true });
+      profileArgs.push(`--user-data-dir=${dir}`);
+    }
 
     try {
       const scraper = createScraper({
@@ -186,7 +250,7 @@ export async function scrapeAll(config: Config, db: DB = getDb(), hooks: ScrapeH
         includeRawTransaction: true,
         verbose: true,
         combineInstallments: false,
-        showBrowser: hooks.showBrowser ?? process.env.SHOW_BROWSER !== '0',
+        showBrowser,
         timeout: 120000, // 2 minutes for OTP
         defaultTimeout: 120000, // 2 minutes for navigation
         navigationRetryCount: 1,
@@ -207,14 +271,36 @@ export async function scrapeAll(config: Config, db: DB = getDb(), hooks: ScrapeH
           '--mute-audio',
           '--safebrowsing-disable-auto-update',
           '--window-size=1920,1080',
+          ...profileArgs,
         ],
         preparePage: async (page: Page) => {
-          // The library closes the page before returning a failed result, so snapshot it on close
+          // The library closes the page (and, at the same time, the browser) before returning a failed result,
+          // so snapshot the page once, before either of them closes
+          let snapshot: Promise<void> | undefined;
+          const takeSnapshot = () => (snapshot ??= Promise.race([describePage(page), sleep(5000).then(() => undefined)])
+            .then(state => { if (state) pageStateAtClose = state; }, () => {}));
           const closePage = page.close.bind(page);
           page.close = async (...args: Parameters<Page['close']>) => {
-            pageStateAtClose = await describePage(page);
+            await takeSnapshot();
             return closePage(...args);
           };
+          const browser = page.browser();
+          const closeBrowser = browser.close.bind(browser);
+          browser.close = async () => {
+            await takeSnapshot();
+            return closeBrowser();
+          };
+
+          // a bot check ("are you a robot"): tell the UI while the visible window waits for the user
+          page.on('framenavigated', frame => {
+            if (frame !== page.mainFrame()) return;
+            lastUrl = frame.url();
+            const now = isBotCheckUrl(lastUrl);
+            if (now === onBotCheck) return;
+            onBotCheck = now;
+            if (now) console.warn(`  ${account.companyId}: the site shows a bot check${showBrowser ? ', waiting for the user to pass it in the browser window' : ' (hidden window: it cannot be answered)'}`);
+            if (showBrowser) hooks.onProgress?.({ type: 'bot_check', company: account.companyId, active: now });
+          });
 
           // Use the real browser's user agent (minus "Headless") so it matches the
           // sec-ch-ua client hints; a hardcoded version mismatch trips bot detection
@@ -257,19 +343,25 @@ export async function scrapeAll(config: Config, db: DB = getDb(), hooks: ScrapeH
             const ask = hooks.requestOtp ? () => hooks.requestOtp!(account.companyId) : promptOtp;
             startOtpWatcher(page, ask).catch(() => {}); // Fire and forget
           }
+
+          if (botCheckSite) await passBotCheck(page, botCheckSite, showBrowser);
         },
       });
 
       const result = await scraper.scrape(account.credentials as never);
 
       if (!result.success) {
-        console.error(`Failed to scrape ${account.companyId}:`, result.errorType, result.errorMessage);
+        // what the scraper reported vaguely (a timeout, a missing element): the bank's page says why
+        const errorType = isBotCheckUrl(lastUrl) ? 'BOT_CHECK' : refineErrorType(result.errorType, pageStateAtClose);
+        const errorMessage = errorType !== result.errorType
+          ? `${errorType} (the scraper reported ${result.errorType}: ${result.errorMessage ?? ''})`
+          : result.errorMessage;
+        console.error(`Failed to scrape ${account.companyId}:`, errorType, errorMessage);
         if (pageStateAtClose) console.error(pageStateAtClose);
         if (!opts.checkOnly) recordScrapeRun(db, { company: account.companyId, startedAt, success: false, startDate: startDay,
-          errorType: result.errorType, errorMessage: result.errorMessage, pageState: pageStateAtClose });
-        summaries.push({ company: account.companyId, success: false, newTransactionIds: [], errorType: result.errorType });
-        hooks.onProgress?.({ type: 'done', company: account.companyId, success: false, newTransactions: 0,
-          errorType: result.errorType, errorMessage: result.errorMessage });
+          errorType, errorMessage, pageState: pageStateAtClose });
+        summaries.push({ company: account.companyId, success: false, newTransactionIds: [], errorType });
+        hooks.onProgress?.({ type: 'done', company: account.companyId, success: false, newTransactions: 0, errorType, errorMessage });
         continue;
       }
 
