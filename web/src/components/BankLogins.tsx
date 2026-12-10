@@ -78,6 +78,7 @@ export function BankLoginsEditor({ onChange }: { onChange?: (logins: BankLoginIn
   // a new login needs every field; an update keeps whatever is left empty
   const complete = editing?.companyId && (editing.id ? true : fields.every(f => values[f]?.trim()));
   const otp = checking && job.data?.mode === 'check' ? job.data.otp : null;
+  const botCheck = checking && job.data?.mode === 'check' ? job.data.botCheck : null;
 
   return (
     <div>
@@ -128,6 +129,12 @@ export function BankLoginsEditor({ onChange }: { onChange?: (logins: BankLoginIn
           </label>
           <button className="btn btn-primary" type="submit" disabled={!code || sendOtp.isPending}>שליחה</button>
         </form>
+      )}
+
+      {botCheck && (
+        <p className="mb-4 max-w-xl rounded-lg bg-amber-50/70 p-3 text-sm dark:bg-amber-500/10">
+          {companyName(botCheck.company)} מבקשת לאשר שאתם לא רובוט: בחלון הדפדפן שנפתח סמנו ״אני לא רובוט״ (ואם מופיעות תמונות, פתרו אותן). הבדיקה תמשיך לבד.
+        </p>
       )}
 
       {logins.data?.length === 0 && !editing && <p className="mb-4 text-sm text-zinc-500">עוד לא נשמרו פרטי כניסה. הסריקה צריכה לפחות חשבון אחד.</p>}
@@ -220,6 +227,7 @@ function shortError(error: string): string {
   if (/INVALID_PASSWORD/i.test(error)) return 'פרטי כניסה שגויים';
   if (/CHANGE_PASSWORD/i.test(error)) return 'הבנק מבקש להחליף סיסמה';
   if (/ACCOUNT_BLOCKED/i.test(error)) return 'החשבון חסום';
+  if (/BOT_CHECK/i.test(error)) return 'האתר ביקש אישור ״לא רובוט״';
   if (/TIMEOUT/i.test(error)) return 'הזמן עבר';
   if (/already running/i.test(error)) return 'סריקה אחרת רצה';
   return 'ההתחברות נכשלה';

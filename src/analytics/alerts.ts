@@ -7,6 +7,8 @@ import { isOverdue, listPlanned } from './planned.js';
 import { seasonalPlan } from './seasonal.js';
 import { listChargeMoves, sameMerchant } from './chargeMoves.js';
 import { listIous } from './iou.js';
+import { explainScrapeError } from '../scrapeErrors.js';
+import { COMPANY_NAMES } from '../db/migrations.js';
 
 /** 2026-12-08 → 08.12.2026 */
 const dmy = (d: string) => d.slice(0, 10).split('-').reverse().join('.');
@@ -198,12 +200,14 @@ export function generateAlerts(db: DB, asOf = today()): AlertDraft[] {
 
   // latest scrape per company failed
   const runs = db.prepare(`
-    SELECT company, success, error_type, error_message, started_at FROM scrape_runs r
+    SELECT company, success, error_type, error_message, page_state, started_at FROM scrape_runs r
     WHERE id = (SELECT MAX(id) FROM scrape_runs WHERE company = r.company)
-  `).all() as { company: string; success: number; error_type: string | null; error_message: string | null; started_at: string }[];
+  `).all() as { company: string; success: number; error_type: string | null; error_message: string | null; page_state: string | null; started_at: string }[];
   for (const r of runs.filter(r => !r.success)) {
-    drafts.push({ type: 'scrape_failed', severity: 'warning', dedupeKey: `scrape:${r.company}:${r.started_at.slice(0, 10)}`,
-      title: `הסריקה של ${r.company} נכשלה`, message: `${r.error_type ?? ''} ${r.error_message ?? ''}`.trim() });
+    // in words: the raw error ("TIMEOUT waiting for url…") says little; the explanation says what to do
+    const why = explainScrapeError(r.error_type, r.error_message, r.page_state);
+    drafts.push({ type: 'scrape_failed', severity: 'warning', dedupeKey: `scrape:${r.company}:${r.started_at.slice(0, 10)}`, href: '/health',
+      title: `הסריקה של ${COMPANY_NAMES[r.company] ?? r.company} נכשלה: ${why.title}`, message: why.hint });
   }
 
   // large spend day: more than 3× the typical daily dynamic spend (helps spot fraud)

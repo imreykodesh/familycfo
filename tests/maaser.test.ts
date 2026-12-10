@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import Fastify from 'fastify';
 import { maaserReport } from '../src/analytics/maaser.js';
 import { maaserRoutes } from '../src/server/routes/maaser.js';
@@ -42,6 +42,9 @@ describe('maaser', () => {
   });
 
   it('excluded incomes, gross base, opening balance and chosen categories via the API', async () => {
+    // the API reports up to today: pin today, or every new month adds a cycle to the totals
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${AS_OF}T12:00:00`) });
+    onTestFinished(() => { vi.useRealTimers(); });
     const { app, fromParents, donation, gifts } = setup();
     let r = (await app.inject({ method: 'PUT', url: '/api/maaser/config', payload: {
       enabled: true, startMonth: '2026-10', excludeCategoryIds: [fromParents], excludePatterns: ['החזר מס'], openingBalance: 250,

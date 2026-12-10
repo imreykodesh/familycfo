@@ -194,6 +194,11 @@ accounts, two cards, a mortgage, savings and a small stock portfolio. Delete `de
 - **When an update fails:** the "יומן ותקלות" page (`/logs`) shows each bank's last result with a Hebrew explanation of
   what probably happened and what to do (wrong password, SMS code not entered, the site is slow or changed, no Chrome…),
   the history of every update, and the log file. "הסבר עם העוזר" asks the data chat about that error.
+- **Max asks "I'm not a robot":** since December 2026 Max's site shows a robot check to the browser the app opens.
+  Tick "הצג חלון דפדפן בזמן העדכון" under the update button and press "עדכון נתונים"; when the Max window opens, tick
+  "אני לא רובוט" (and solve the pictures if it shows any) within 5 minutes. The update then goes on by itself, and the
+  app keeps a separate Chrome profile for Max (`data/browser-profiles/max`) so the check is usually not asked again.
+  With a hidden window the check can't be answered, so Max fails at once with that explanation.
 - **Export:** "ייצוא ל-CSV" on the transactions page (exactly the rows of the current filter) and on the cash-flow page
   (12 months: totals and one column per category). The files open in Excel with Hebrew intact.
 

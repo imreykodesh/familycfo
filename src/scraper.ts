@@ -46,8 +46,8 @@ export const BOT_CHECK_SITES: Partial<Record<string, { url: string; ready: strin
 };
 /** How long a visible window waits for the person at the computer to pass a bot check. */
 export const BOT_CHECK_WAIT_MS = 5 * 60_000;
-/** The kept browser profile of a company in BOT_CHECK_SITES: <data>/browser-profiles/<company>. */
-export const browserProfileDir = (company: string) => dataPath('browser-profiles', company);
+/** The kept browser profile of a company in BOT_CHECK_SITES: data/browser-profiles/<company> (git-ignored, like data/logs). */
+export const browserProfileDir = (company: string) => dataPath('data', 'browser-profiles', company);
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 /** Polls `test` every 250ms; true once it holds, false after `ms`. */
@@ -79,6 +79,7 @@ async function passBotCheck(page: Page, site: { url: string; ready: string }, vi
       return;
     }
     if (await waitFor(() => !isBotCheckUrl(page.url()), BOT_CHECK_WAIT_MS)) await sleep(2000);
+    else page.setDefaultTimeout(10_000); // nobody answered: fail now rather than after another 2 minutes
   } catch (err) {
     console.warn('  bot check: the login page did not open:', err instanceof Error ? err.message : err);
   }
@@ -351,8 +352,9 @@ export async function scrapeAll(config: Config, db: DB = getDb(), hooks: ScrapeH
       const result = await scraper.scrape(account.credentials as never);
 
       if (!result.success) {
-        // what the scraper reported vaguely (a timeout, a missing element): the bank's page says why
-        const errorType = isBotCheckUrl(lastUrl) ? 'BOT_CHECK' : refineErrorType(result.errorType, pageStateAtClose);
+        // what the scraper reported vaguely (a timeout, a missing element): the bank's page says why. The last address
+        // too, for when the snapshot failed (a bot check's address says so)
+        const errorType = refineErrorType(result.errorType, [pageStateAtClose, lastUrl].filter(Boolean).join('\n'));
         const errorMessage = errorType !== result.errorType
           ? `${errorType} (the scraper reported ${result.errorType}: ${result.errorMessage ?? ''})`
           : result.errorMessage;

@@ -60,14 +60,14 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | קובץ | תפקיד |
 |---|---|
 | `index.ts` | `npm run scrape`: משיכה פעם אחת או לפי `SCHEDULE` |
-| `scraper.ts` | הרצת israeli-bank-scrapers: `scrapeAll`, `scrapeStartDate` (`from`: `max` = 5 שנים / תאריך / הגדרת חודשים), OTP של הפועלים |
+| `scraper.ts` | הרצת israeli-bank-scrapers: `scrapeAll`, `scrapeStartDate` (`from`: `max` = 5 שנים / תאריך / הגדרת חודשים), OTP של הפועלים. בדיקת "אני לא רובוט" (Radware במקס): `BOT_CHECK_SITES` (פותח את דף הכניסה לפני הספרייה; בחלון גלוי מחכה עד 5 דקות שהמשתמש יאשר, אירוע `bot_check`; בחלון נסתר נכשל אחרי 10 שניות), פרופיל דפדפן קבוע לחברה `browserProfileDir` = `data/browser-profiles/<company>` (לא בגיט) כדי שהאישור יישמר |
 | `browser.ts` | איתור Chrome/Edge מותקן או הורדת Chrome for Testing (`findBrowser`, `startBrowserDownload`) |
 | `config.ts` | פרטי הכניסה: `accounts.json` או ספק מהדסקטופ (`setConfigProvider`, `loadConfig`) |
 | `paths.ts` | `DATA_DIR` (`HOUSEHOLD_HOME`), `APP_DIR` (`HOUSEHOLD_APP_DIR`), `IN_DESKTOP` |
 | `pipeline.ts` | אחרי כל משיכה: שערים → סיווג (התנועות החדשות, וגם כל תנועה ישנה בלי קטגוריה — בלי API) → סוגים → חיובי כרטיס → העברות → קבועות → אימות מעבר כרטיס / ביטולים → הצעות → החזרים → התראות |
 | `categorizer.ts` | סיווג חיצוני אופציונלי (`category_api_url`) |
 | `log.ts` | קבצי יומן `data/logs` (14 יום): `installFileLog`, `readLogs` |
-| `scrapeErrors.ts` | הסבר בעברית לכשל משיכה (`explainScrapeError`) |
+| `scrapeErrors.ts` | הסבר בעברית לכשל משיכה (`explainScrapeError`); `refineErrorType`: הטקסט בדף הבנק הופך TIMEOUT / GENERIC ל-`INVALID_PASSWORD` ("פרטי ההזדהות שהזנת שגויים" במזרחי) או `BOT_CHECK`; `isBotCheckUrl` |
 | `demo.ts` | בניית `demo.db` |
 | `db/connection.ts` | `openDb`, `getDb` (פותח ומריץ מיגרציות) |
 | `db/migrations.ts` | מיגרציות ממוספרות (אחרונה: 25). לא לערוך מיגרציה ששוחררה — רק להוסיף בסוף |
@@ -125,9 +125,9 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `csv.ts` | `sendCsv` |
 | `agent.ts` | הצ'אט: Claude / Gemini / Kiro, ההנחיות, הכלים, SSE |
 | `agentSetup.ts` | התקנה וחיבור של Kiro / Gemini, רשימת מודלים. **כתובת שרת ה-AI של Gemini** (`geminiServer()`, ברירת מחדל `https://imreykodesh.com/ai`; שרת תיווך ב-Cloudflare שבוחר AI Studio או Vertex לפי המפתח; בדיקת המפתח ורשימת המודלים עוברות ל-`<כתובת>/v1beta`, וה-Gemini CLI מקבל אותה ב-`GOOGLE_GEMINI_BASE_URL`; אין פנייה ישירה לגוגל ואין נפילה שקטה אליו). נשמרת ב-`<data>/gemini-server.txt`; כתובת ישנה (`onrender.com`, `workers.dev`, `googleapis.com`, `ai.imreykodesh.com`) מוחלפת אוטומטית בברירת המחדל |
-| `scrapeJob.ts` | משיכה מהממשק: `startScrape({ from, showBrowser, checkOnly, loginIds })`, `submitOtp` |
+| `scrapeJob.ts` | משיכה מהממשק: `startScrape({ from, showBrowser, checkOnly, loginIds })`, `submitOtp`; המצב (`GET /scrape`) כולל `otp` ו-`botCheck` (חברה שמחכה לאישור "לא רובוט") |
 | `scheduler.ts` | משיכה יומית בשעה קבועה (`scrape_time`) |
-| `appEvents.ts` | אירועים לאפליקציית הדסקטופ (`emitAppEvent`) |
+| `appEvents.ts` | אירועים לאפליקציית הדסקטופ (`emitAppEvent`): `scrape-start`, `otp`, `bot-check` (האתר מחכה לאישור "לא רובוט"), `scrape-end`, `settings` |
 | `routes/*.ts` | transactions, analytics, categories, events, insurance, pension, investments, reports (העלאת דוח וייבוא JSON), seasonal (קופה לאירועים + `allowance`), monthClose (סגירת חודש ודוח), simulator (קלט לסימולטור והשוואת החזר חובות), health (בדיקת תקינות), chargeMoves (מעבר כרטיס וביטולים), maaser (מעשרות), iou (הלוואות בין אנשים), reminders (תזכורות) |
 
 ### `desktop/` — Electron
@@ -155,7 +155,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `components/AgentSetup.tsx` | בחירת מודל, חיבור Kiro / Gemini |
 | `components/BankLogins.tsx`, `MasterPassword.tsx` | פרטי כניסה לבנקים בדסקטופ |
 | `components/ImportDocuments.tsx` | כפתור „ייבוא דוח" (`ImportDocumentsButton`): PDF / תמונה → `data/reports` ← הצ'אט מייבא (skill `import-document`); JSON → ייבוא ישיר |
-| `components/ScrapeButton.tsx` | כפתור העדכון, OTP, "משיכת היסטוריה מלאה" |
+| `components/ScrapeButton.tsx` | כפתור העדכון, OTP, הודעת "אשרו שאתם לא רובוט", "משיכת היסטוריה מלאה" |
 | `components/ManualEntry.tsx`, `ScheduledManager.tsx`, `CategoryReport.tsx`, `DayDetails.tsx`, `StartOfMonth.tsx` | טפסים ודוחות |
 | `pages/*.tsx` | מסך לכל נתיב (בטבלה הבאה). `Simulator.tsx` מייבא את `src/analytics/simulator.ts` ישירות (מותר ב-`server.fs.allow` של `web/vite.config.ts` — רק הקובץ הזה) |
 | `lib/visuals.tsx`, `lib/utils.ts` | אייקונים לקטגוריות, צבעים, `cn` |

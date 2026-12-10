@@ -276,6 +276,8 @@ export interface ScrapeJob {
   companies: { company: string; status: 'pending' | 'running' | 'done' | 'failed'; newTransactions: number; error: string | null; explanation?: ScrapeErrorExplanation }[];
   /** the bank is waiting for an OTP code */
   otp: { company: string; requestedAt: string } | null;
+  /** the site waits for the user to pass its "I'm not a robot" check in the browser window */
+  botCheck?: { company: string; since: string } | null;
   newTransactions: number; error: string | null;
   /** last successful bank scrape (UTC, "YYYY-MM-DD HH:MM:SS") */
   lastSuccessAt: string | null;

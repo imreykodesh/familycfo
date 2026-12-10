@@ -52,9 +52,10 @@ export function ScrapeButton() {
     onSuccess: () => { setCode(''); qc.invalidateQueries({ queryKey: ['scrape'] }); },
   });
 
-  // the bank asks for a code: open the panel so it's not missed
+  // the bank asks for a code, or the site for its "not a robot" check: open the panel so it's not missed
   const otpCompany = data?.otp?.company;
-  useEffect(() => { if (otpCompany) setOpen(true); }, [otpCompany]);
+  const botCheckCompany = data?.botCheck?.company;
+  useEffect(() => { if (otpCompany || botCheckCompany) setOpen(true); }, [otpCompany, botCheckCompany]);
 
   // finished: everything on screen is stale — refetch it
   const prev = useRef(data?.status);
@@ -63,7 +64,7 @@ export function ScrapeButton() {
     prev.current = data?.status;
   }, [data, qc]);
 
-  const label = data?.otp ? 'נדרש קוד אימות' : data?.status === 'pipeline' ? 'מעבד נתונים…' : running ? 'מעדכן…' : 'עדכון נתונים';
+  const label = data?.otp ? 'נדרש קוד אימות' : data?.botCheck ? 'נדרש אישור באתר' : data?.status === 'pipeline' ? 'מעבד נתונים…' : running ? 'מעדכן…' : 'עדכון נתונים';
 
   return (
     <div className="flex flex-col items-end gap-1">
@@ -95,6 +96,14 @@ export function ScrapeButton() {
               {sendOtp.error && <div className="text-xs text-red-600">{(sendOtp.error as Error).message}</div>}
             </form>
           )}
+          {data?.botCheck && (
+            <div className="space-y-1 border-b bg-amber-50/60 px-4 py-3 text-sm dark:bg-amber-500/10">
+              <div className="font-medium">{companyName(data.botCheck.company)} מבקשת לאשר שאתם לא רובוט</div>
+              <div className="text-xs text-muted-foreground">
+                בחלון הדפדפן שנפתח סמנו ״אני לא רובוט״ (ואם מופיעות תמונות, פתרו אותן) תוך 5 דקות. העדכון ימשיך לבד, והאישור נשמר לפעמים הבאות.
+              </div>
+            </div>
+          )}
           <ul className="divide-y text-sm">
             {data?.companies.map(c => (
               <li key={c.company} className="flex items-start gap-2.5 px-4 py-2.5">
@@ -108,7 +117,7 @@ export function ScrapeButton() {
                   <div className="flex justify-between gap-2">
                     <span className={cn(c.status === 'pending' && 'text-muted-foreground')}>{companyName(c.company)}</span>
                     <span className="text-xs text-muted-foreground">
-                      {c.status === 'running' ? (data.otp?.company === c.company ? 'ממתין לקוד' : 'בתהליך')
+                      {c.status === 'running' ? (data.otp?.company === c.company ? 'ממתין לקוד' : data.botCheck?.company === c.company ? 'ממתין לאישור' : 'בתהליך')
                         : c.status === 'done' ? (c.newTransactions ? `${c.newTransactions} חדשות` : 'אין חדשות')
                         : c.status === 'failed' ? 'נכשל' : 'בתור'}
                     </span>
