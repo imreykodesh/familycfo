@@ -28,6 +28,12 @@ describe('scrape errors in words', () => {
     expect(why.retry).toBe(false);
   });
 
+  it('reads Mizrahi\'s "could not identify you" page as a wrong password too', () => {
+    const page = '  Visible text [https://www.mizrahi-tefahot.co.il/login/index.html#/main/auth-page-he]: English כניסה לחשבונך לא הצלחנו לזהות אותך. אפשר להתקשר בטלפון 0768048860 טופס כניסה לחשבונך משתמש סיסמה';
+    expect(refineErrorType('TIMEOUT', page)).toBe('INVALID_PASSWORD');
+    expect(explainScrapeError('TIMEOUT', MIZRAHI_TIMEOUT, page).retry).toBe(false);
+  });
+
   it('keeps the scraper\'s own login verdicts and plain timeouts', () => {
     expect(refineErrorType('CHANGE_PASSWORD', MIZRAHI_WRONG)).toBe('CHANGE_PASSWORD');
     expect(refineErrorType('INVALID_PASSWORD', `  URL: ${MAX_BOT_URL}`)).toBe('INVALID_PASSWORD');

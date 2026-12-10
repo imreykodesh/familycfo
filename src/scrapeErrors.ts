@@ -22,10 +22,11 @@ const has = (re: RegExp) => (_: string, text: string) => re.test(text);
 export const isBotCheckUrl = (url: string): boolean => /[?&]ssk=botmanager|radware\.com|perfdrive\.com/i.test(url);
 const BOT_CHECK_TEXT = /[?&]ssk=botmanager|radware|perfdrive|you are a bot|לא רובוט/i;
 /**
- * The bank's own words for a wrong user / password. Mizrahi says "פרטי ההזדהות שהזנת שגויים", which the scraper
- * library doesn't recognise (it waits for its change-password URL and reports a TIMEOUT).
+ * The bank's own words for a wrong user / password. Mizrahi says "פרטי ההזדהות שהזנת שגויים", and after repeated
+ * failures "לא הצלחנו לזהות אותך. אפשר להתקשר בטלפון …"; the scraper library recognises neither (it waits for its
+ * change-password URL and reports a TIMEOUT).
  */
-const WRONG_LOGIN_TEXT = /(?:סיסמה|פרטים|פרטי (?:ה)?(?:הזדהות|כניסה|התחברות)|שם משתמש או סיסמה)(?: שהזנת| שהוזנו)? שגוי|invalid (?:user|password)/i;
+const WRONG_LOGIN_TEXT = /(?:סיסמה|פרטים|פרטי (?:ה)?(?:הזדהות|כניסה|התחברות)|שם משתמש או סיסמה)(?: שהזנת| שהוזנו)? שגוי|לא הצלחנו לזהות אותך|invalid (?:user|password)/i;
 
 /**
  * The failure's real type when the scraper reported something vaguer: the bank's page said the login details are
