@@ -817,6 +817,14 @@ export const migrations: Migration[] = [
           set_business_share_pct, set_member_id, set_kind, set_tag_ids, set_excluded, priority)`);
     },
   },
+  {
+    version: 26,
+    name: 'scrape runs record the login they used',
+    up(db) {
+      // the desktop app's login id (two logins of one company are told apart); NULL for accounts.json and older runs
+      db.exec(`ALTER TABLE scrape_runs ADD COLUMN login_id TEXT`);
+    },
+  },
 ];
 
 type CategoryKind = 'expense' | 'income' | 'transfer' | 'card_payment' | 'savings';

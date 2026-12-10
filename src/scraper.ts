@@ -1,6 +1,6 @@
 import { createScraper, CompanyTypes } from 'israeli-bank-scrapers';
 import { getDb, type DB } from './db/connection.js';
-import { saveScrapedAccount, recordScrapeRun } from './db/ingestRepo.js';
+import { saveScrapedAccount, recordScrapeRun, wrongPasswordBlock } from './db/ingestRepo.js';
 import * as readline from 'readline';
 import { mkdirSync } from 'fs';
 import type { Page } from 'puppeteer';
@@ -14,6 +14,8 @@ interface AccountConfig {
   /** the desktop app's login id and label (two logins of one company) */
   id?: string;
   label?: string;
+  /** when the login was last saved (ISO): a login refused for a wrong password is tried again only after it changes */
+  updatedAt?: string;
 }
 
 export interface Config {
@@ -228,6 +230,17 @@ export async function scrapeAll(config: Config, db: DB = getDb(), hooks: ScrapeH
     console.log(`Scraping ${account.companyId}...`);
     hooks.onProgress?.({ type: 'start', company: account.companyId });
     const startedAt = new Date().toISOString();
+
+    // the bank said the password is wrong and the login wasn't updated since: another try only risks a block.
+    // A login check (the user's own click in Settings) always tries
+    const block = opts.checkOnly ? null : wrongPasswordBlock(db, { company: account.companyId, loginId: account.id, updatedAt: account.updatedAt });
+    if (block) {
+      const errorMessage = `LOGIN_SKIPPED: the attempt of ${block.since} was refused for a wrong user / password, and the login wasn't updated since`;
+      console.warn(`  ${account.companyId}: skipped, ${errorMessage}`);
+      summaries.push({ company: account.companyId, success: false, newTransactionIds: [], errorType: 'LOGIN_SKIPPED' });
+      hooks.onProgress?.({ type: 'done', company: account.companyId, success: false, newTransactions: 0, errorType: 'LOGIN_SKIPPED', errorMessage });
+      continue;
+    }
     let pageStateAtClose: string | undefined;
     // the last address of the main page, and whether it is a bot check
     let lastUrl = '';
@@ -361,7 +374,7 @@ export async function scrapeAll(config: Config, db: DB = getDb(), hooks: ScrapeH
         console.error(`Failed to scrape ${account.companyId}:`, errorType, errorMessage);
         if (pageStateAtClose) console.error(pageStateAtClose);
         if (!opts.checkOnly) recordScrapeRun(db, { company: account.companyId, startedAt, success: false, startDate: startDay,
-          errorType, errorMessage, pageState: pageStateAtClose });
+          errorType, errorMessage, pageState: pageStateAtClose, loginId: account.id });
         summaries.push({ company: account.companyId, success: false, newTransactionIds: [], errorType });
         hooks.onProgress?.({ type: 'done', company: account.companyId, success: false, newTransactions: 0, errorType, errorMessage });
         continue;
@@ -380,13 +393,14 @@ export async function scrapeAll(config: Config, db: DB = getDb(), hooks: ScrapeH
         const label = acc.savingsAccount ? ' (savings deposit)' : '';
         console.log(`  ${saved.accountId}${label}: balance ${acc.balance ?? '-'} ${acc.currency ?? 'ILS'}, ${saved.insertedIds.length} new, ${saved.updated} updated${saved.removed ? `, ${saved.removed} stale pending removed` : ''}`);
       }
-      recordScrapeRun(db, { company: account.companyId, startedAt, success: true, newTransactions: newIds.length, startDate: startDay });
+      recordScrapeRun(db, { company: account.companyId, startedAt, success: true, newTransactions: newIds.length, startDate: startDay, loginId: account.id });
       summaries.push({ company: account.companyId, success: true, newTransactionIds: newIds });
       hooks.onProgress?.({ type: 'done', company: account.companyId, success: true, newTransactions: newIds.length });
     } catch (err) {
       console.error(`Error scraping ${account.companyId}:`, err);
       if (!opts.checkOnly) recordScrapeRun(db, { company: account.companyId, startedAt, success: false, startDate: startDay,
-        errorType: 'EXCEPTION', errorMessage: err instanceof Error && err.stack ? err.stack.slice(0, 2000) : String(err), pageState: pageStateAtClose });
+        errorType: 'EXCEPTION', errorMessage: err instanceof Error && err.stack ? err.stack.slice(0, 2000) : String(err), pageState: pageStateAtClose,
+        loginId: account.id });
       summaries.push({ company: account.companyId, success: false, newTransactionIds: [], errorType: 'EXCEPTION' });
       hooks.onProgress?.({ type: 'done', company: account.companyId, success: false, newTransactions: 0,
         errorType: 'EXCEPTION', errorMessage: err instanceof Error ? err.message : String(err) });

@@ -10,7 +10,7 @@ import {
 import { desktop } from '../desktop';
 import { BankLoginsEditor, LOGINS_SUBTITLE, SCHEDULE_SUBTITLE, ScrapeScheduleForm } from '../components/BankLogins';
 import { AccountSelect, CategorySelect, MemberSelect, PageHeader, Segmented } from '../components/ui';
-import { companyName } from '../components/ScrapeButton';
+import { companyName, LoginFixLink } from '../components/ScrapeButton';
 import { GeminiSetup, KiroSetup, ModelPicker } from '../components/AgentSetup';
 
 interface FxRow { currency: string; rate_to_ils: number; date: string; source: string }
@@ -206,9 +206,10 @@ export default function Settings() {
             {sync.data?.map(s => (
               <tr key={s.company}>
                 <td>{companyName(s.company)}</td><td className="text-xs">{day(s.startedAt)}</td>
-                <td>{s.success ? <span className="text-emerald-600">✓</span> : (
+                <td>{s.success ? <span className="text-emerald-600">✓</span> : (<>
                   <Link to="/logs" className="text-rose-600 hover:underline" title={s.explanation?.hint ?? s.errorMessage ?? ''}>✗ {s.explanation?.title ?? s.errorType}</Link>
-                )}</td>
+                  <div className="text-xs"><LoginFixLink company={s.company} explanation={s.explanation} /></div>
+                </>)}</td>
                 <td className="text-xs">{day(s.lastSuccess)}</td><td className="text-end">{s.newTransactions}</td>
               </tr>
             ))}

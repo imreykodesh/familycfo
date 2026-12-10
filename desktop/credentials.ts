@@ -19,8 +19,9 @@ import { aesDecrypt, aesEncrypt, deriveKey, newPasswordParams, type PasswordPara
  * logins it runs. They go to the server process over IPC, never over HTTP, and are never sent to the UI.
  */
 
-export interface BankLogin { id: string; companyId: string; label: string; credentials: Record<string, string> }
-export interface BankLoginInfo { id: string; companyId: string; label: string; fields: string[] }
+/** updatedAt (ISO): when the login was last saved — a login the bank refused for a wrong password is retried after it */
+export interface BankLogin { id: string; companyId: string; label: string; credentials: Record<string, string>; updatedAt?: string }
+export interface BankLoginInfo { id: string; companyId: string; label: string; fields: string[]; updatedAt?: string }
 export type Backend = 'system' | 'password';
 
 interface StoreFile {
@@ -142,7 +143,8 @@ async function writeStore(logins: BankLogin[], previous: StoreFile | null): Prom
   renameSync(tmp, file());
 }
 
-const info = (l: BankLogin): BankLoginInfo => ({ id: l.id, companyId: l.companyId, label: l.label, fields: Object.keys(l.credentials) });
+const info = (l: BankLogin): BankLoginInfo => ({ id: l.id, companyId: l.companyId, label: l.label, fields: Object.keys(l.credentials),
+  ...(l.updatedAt ? { updatedAt: l.updatedAt } : {}) });
 
 // ---- API ---------------------------------------------------------------------------------------------------------
 
@@ -165,10 +167,12 @@ export async function saveLogin(input: { id?: string; companyId: string; label?:
   const logins = await readSecrets(store);
   const existing = input.id ? logins.find(l => l.id === input.id) : undefined;
   if (input.id && !existing) throw new Error('no such login');
+  // every save counts as a change: saving again is how the user says "try this login again"
+  const updatedAt = new Date().toISOString();
   const login: BankLogin = existing
-    ? { ...existing, label: input.label?.trim() ?? existing.label,
+    ? { ...existing, label: input.label?.trim() ?? existing.label, updatedAt,
       credentials: { ...existing.credentials, ...Object.fromEntries(Object.entries(credentials).filter(([, v]) => v)) } }
-    : { id: randomUUID(), companyId: input.companyId, label: input.label?.trim() ?? '', credentials };
+    : { id: randomUUID(), companyId: input.companyId, label: input.label?.trim() ?? '', credentials, updatedAt };
   await writeStore(existing ? logins.map(l => (l.id === login.id ? login : l)) : [...logins, login], store);
   return info(login);
 }
@@ -183,7 +187,8 @@ export async function scraperConfig(loginIds?: string[]): Promise<Config> {
   const logins = (await readSecrets(readStore())).filter(l => !loginIds || loginIds.includes(l.id));
   if (!logins.length) throw new Error('no bank logins yet — add them in Settings → bank accounts');
   return {
-    accounts: logins.map(l => ({ id: l.id, label: l.label, companyId: l.companyId as Config['accounts'][number]['companyId'], credentials: l.credentials })),
+    accounts: logins.map(l => ({ id: l.id, label: l.label, companyId: l.companyId as Config['accounts'][number]['companyId'],
+      credentials: l.credentials, updatedAt: l.updatedAt })),
   };
 }
 
@@ -193,7 +198,7 @@ export async function importAccountsFile(path: string): Promise<number> {
   const store = readStore();
   const logins = await readSecrets(store);
   const added = (parsed.accounts ?? []).filter(a => /^\w+$/.test(a.companyId))
-    .map(a => ({ id: randomUUID(), companyId: a.companyId, label: '', credentials: a.credentials }));
+    .map(a => ({ id: randomUUID(), companyId: a.companyId, label: '', credentials: a.credentials, updatedAt: new Date().toISOString() }));
   await writeStore([...logins, ...added], store);
   return added.length;
 }

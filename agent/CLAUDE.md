@@ -48,6 +48,7 @@ Markdown links whose target starts with `/` open that screen of the app (the cha
 | Events / trips, one event | `/events`, `/events?id=ID` |
 | Businesses, savings, investments, pension, loans, insurance | `/businesses`, `/savings`, `/investments`, `/pension`, `/loans`, `/insurance` |
 | Categories, settings, household members | `/categories`, `/settings`, `/settings#members` |
+| Update a bank login's password (desktop app) | `/settings?login=<company id, e.g. mizrahi>#bank-logins` |
 
 Example: `[התנועות של מסעדות באוקטובר](/transactions?category=14&cycle=2026-10)`.
 

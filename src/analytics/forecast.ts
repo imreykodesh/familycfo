@@ -11,7 +11,8 @@ export interface ForecastEvent {
   date: string;
   accountId: string;
   name: string;
-  kind: ScheduledItem['kind'] | 'dynamic' | 'planned';
+  /** transfer = money moving between two of our accounts (both sides are events): neither income nor spend */
+  kind: ScheduledItem['kind'] | 'dynamic' | 'planned' | 'transfer';
   /** signed ILS */
   amount: number;
   memberId: number | null;
@@ -68,15 +69,48 @@ export interface ForecastInput {
   planned?: { date: string; accountId: string; name: string; amount: number; memberId: number | null }[];
 }
 
+/** Is this row the scheduled item's (its description pattern, on its bank account, in its direction)? */
+const isItemRow = (item: ScheduledItem, t: Tx): boolean => {
+  const pattern = item.match_pattern ?? merchantKey(item.name);
+  return t.accountId === item.bank_account_id && Math.sign(t.amount) === Math.sign(item.amount)
+    && (t.merchant === pattern || t.merchant.includes(pattern));
+};
+
 /** Has this scheduled item already posted in the month of `date`? (so it isn't counted twice) */
 export function alreadyPosted(item: ScheduledItem, date: string, txs: Tx[]): boolean {
   const month = date.slice(0, 7);
   if (item.kind === 'card_charge') return false; // card charges come from real card rows instead
-  const pattern = item.match_pattern ?? merchantKey(item.name);
-  return txs.some(t => t.accountId === item.bank_account_id
-    && (t.accountKind === 'bank' ? t.processedDate : t.date).slice(0, 7) === month
-    && Math.sign(t.amount) === Math.sign(item.amount)
-    && (t.merchant === pattern || t.merchant.includes(pattern)));
+  return txs.some(t => isItemRow(item, t) && (t.accountKind === 'bank' ? t.processedDate : t.date).slice(0, 7) === month);
+}
+
+/**
+ * The account of ours a scheduled outflow moves money to: its recent rows are transfers that arrived in that account
+ * (a standing order from one bank that funds the mortgage in another). The forecast then adds the money there, so
+ * moving it isn't counted as spending it. Null for a real payment, or when the destination already expects the money
+ * with an income item of its own.
+ */
+export function transferDestination(item: ScheduledItem, txs: Tx[], accountIds: Set<string>, scheduled: ScheduledItem[]): string | null {
+  if (item.amount >= 0 || !item.bank_account_id || item.kind === 'card_charge') return null;
+  const day = (t: Tx) => t.date.slice(0, 10);
+  const outs = txs.filter(t => isItemRow(item, t)).sort((a, b) => day(b).localeCompare(day(a))).slice(0, 12);
+  const moved = outs.filter(t => t.kind === 'transfer');
+  if (!moved.length || moved.length * 2 <= outs.length) return null;
+  const votes = new Map<string, { count: number; merchants: Set<string> }>();
+  for (const out of moved) {
+    const arrived = txs.find(t => t.kind === 'transfer' && t.amount > 0 && t.accountId !== out.accountId && accountIds.has(t.accountId)
+      && Math.abs(t.amount + out.amount) < 0.01 && Math.abs(daysBetween(day(out), day(t))) <= 3);
+    if (!arrived) continue;
+    const v = votes.get(arrived.accountId) ?? { count: 0, merchants: new Set<string>() };
+    v.count++;
+    v.merchants.add(arrived.merchant);
+    votes.set(arrived.accountId, v);
+  }
+  const [best] = [...votes.entries()].sort((a, b) => b[1].count - a[1].count);
+  if (!best) return null;
+  const [to, { merchants }] = best;
+  const expectedThere = scheduled.some(s => s.bank_account_id === to && s.amount > 0 && s.kind !== 'card_charge'
+    && [...merchants].some(m => { const p = s.match_pattern ?? merchantKey(s.name); return m === p || m.includes(p); }));
+  return expectedThere ? null : to;
 }
 
 /**
@@ -114,17 +148,62 @@ export function projectForecast(input: ForecastInput): Omit<Forecast, 'cycle' | 
   const events: ForecastEvent[] = [];
   const warnings: string[] = [];
 
-  // 1. scheduled items for every month in the horizon
+  // 1. scheduled items for every month in the horizon. An outflow that moves money to another account of ours
+  // (transferDestination) is a transfer: it leaves one account and arrives in the other on the same day
+  const ownAccounts = new Map(input.accounts.map(a => [a.id, a]));
+  const destination = new Map<ScheduledItem, string>();
   for (const item of input.scheduled) {
-    if (!item.bank_account_id || item.kind === 'card_charge') continue;
-    for (let d = new Date(`${asOf.slice(0, 7)}-01T12:00:00Z`); d.toISOString().slice(0, 10) <= horizonEnd; d.setUTCMonth(d.getUTCMonth() + 1)) {
+    const to = transferDestination(item, txs, new Set(ownAccounts.keys()), input.scheduled);
+    if (to) destination.set(item, to);
+  }
+  const itemEvents = (item: ScheduledItem, date: string, name = item.name): ForecastEvent[] => {
+    const to = destination.get(item);
+    const event: ForecastEvent = { date, accountId: item.bank_account_id!, name, kind: to ? 'transfer' : item.kind, amount: item.amount,
+      memberId: item.member_id, estimated: item.amount_mode === 'estimated', source: 'scheduled' };
+    return to ? [event, { ...event, accountId: to, amount: -item.amount }] : [event];
+  };
+  const dueDates = (item: ScheduledItem, from: string, to: string): string[] => {
+    const dates: string[] = [];
+    for (let d = new Date(`${from.slice(0, 7)}-01T12:00:00Z`); d.toISOString().slice(0, 10) <= to; d.setUTCMonth(d.getUTCMonth() + 1)) {
       const date = dayInMonth(d.getUTCFullYear(), d.getUTCMonth(), item.day_of_month);
-      if (date <= asOf || date > horizonEnd) continue;
+      if (date <= from || date > to) continue;
       if (item.start_date && date < item.start_date) continue;
       if (item.end_date && date > item.end_date) continue;
-      if (alreadyPosted(item, date, txs)) continue;
-      events.push({ date, accountId: item.bank_account_id, name: item.name, kind: item.kind, amount: item.amount,
-        memberId: item.member_id, estimated: item.amount_mode === 'estimated', source: 'scheduled' });
+      dates.push(date);
+    }
+    return dates;
+  };
+  for (const item of input.scheduled) {
+    if (!item.bank_account_id || item.kind === 'card_charge') continue;
+    for (const date of dueDates(item, asOf, horizonEnd)) {
+      if (!alreadyPosted(item, date, txs)) events.push(...itemEvents(item, date));
+    }
+  }
+
+  // 1a. an account whose balance is days old (its login fails): what happened since that balance is missing from it.
+  // Its scheduled items that fell due since then and weren't seen, and transfers that already left another of our
+  // accounts for it, are counted tomorrow
+  const tomorrow = addDays(asOf, 1);
+  for (const acc of input.accounts) {
+    const since = acc.balanceDate?.slice(0, 10);
+    if (!since || daysBetween(since, asOf) <= 3) continue;
+    const label = `(מאז היתרה של ${since.split('-').reverse().join('.')})`;
+    for (const item of input.scheduled) {
+      if (item.bank_account_id !== acc.id || item.kind === 'card_charge') continue;
+      for (const date of dueDates(item, since, asOf)) {
+        if (alreadyPosted(item, date, txs)) continue;
+        // a transfer out of this stale account: its other side is in the destination's balance already, or comes below
+        const to = destination.get(item);
+        events.push({ date: tomorrow, accountId: acc.id, name: `${item.name} ${label}`, kind: to ? 'transfer' : item.kind, amount: item.amount,
+          memberId: item.member_id, estimated: true, source: 'scheduled' });
+      }
+    }
+    for (const [item, to] of destination) {
+      if (to !== acc.id) continue;
+      const left = txs.filter(t => isItemRow(item, t) && t.kind === 'transfer' && t.date.slice(0, 10) > since && t.date.slice(0, 10) <= asOf);
+      const amount = -left.reduce((s, t) => s + t.amount, 0);
+      if (amount > 0) events.push({ date: tomorrow, accountId: acc.id, name: `${item.name} ${label}`, kind: 'transfer', amount: round(amount),
+        memberId: item.member_id, estimated: false, source: 'scheduled' });
     }
   }
 
@@ -226,8 +305,9 @@ export function projectForecast(input: ForecastInput): Omit<Forecast, 'cycle' | 
     total,
     events: events.sort((a, b) => a.date.localeCompare(b.date)),
     remaining: {
-      income: round(inCycle.filter(e => e.amount > 0).reduce((s, e) => s + e.amount, 0)),
-      scheduledOut: round(-inCycle.filter(e => e.amount < 0 && e.kind !== 'card_charge').reduce((s, e) => s + e.amount, 0)),
+      // money moving between our accounts is neither
+      income: round(inCycle.filter(e => e.amount > 0 && e.kind !== 'transfer').reduce((s, e) => s + e.amount, 0)),
+      scheduledOut: round(-inCycle.filter(e => e.amount < 0 && e.kind !== 'card_charge' && e.kind !== 'transfer').reduce((s, e) => s + e.amount, 0)),
       cardCharges: round(-inCycle.filter(e => e.kind === 'card_charge').reduce((s, e) => s + e.amount, 0)),
       dynamic: round(dynamicInCycle),
     },

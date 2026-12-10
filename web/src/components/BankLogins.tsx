@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, Globe, LoaderCircle, Plus, ShieldCheck, X } from 'lucide-react';
 import { api, type ScrapeJob } from '../api';
@@ -39,6 +40,18 @@ export function BankLoginsEditor({ onChange }: { onChange?: (logins: BankLoginIn
   const [code, setCode] = useState('');
 
   useEffect(() => { if (logins.data) onChange?.(logins.data); }, [logins.data, onChange]);
+
+  // ?login=<company or login id> (the "update the password" links on failed scrapes): open that login for editing
+  const [params, setParams] = useSearchParams();
+  const formRef = useRef<HTMLFormElement>(null);
+  const wanted = params.get('login');
+  useEffect(() => {
+    if (!wanted || !logins.data) return;
+    const l = logins.data.find(x => x.id === wanted) ?? logins.data.find(x => x.companyId === wanted);
+    if (l) { setValues({}); setEditing({ id: l.id, companyId: l.companyId, label: l.label }); }
+    setParams(p => { p.delete('login'); return p; }, { replace: true });
+  }, [wanted, logins.data, setParams]);
+  useEffect(() => { if (editing?.id) formRef.current?.scrollIntoView({ block: 'center' }); }, [editing?.id]);
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['bank-logins'] });
   const check = useMutation({
@@ -107,7 +120,7 @@ export function BankLoginsEditor({ onChange }: { onChange?: (logins: BankLoginIn
                       : <button className="btn-ghost" disabled={checking != null} onClick={() => check.mutate(l.id)}>בדיקת חיבור</button>}
                   </td>
                   <td className="text-end whitespace-nowrap">
-                    <button className="btn-ghost" onClick={() => { setValues({}); setEditing({ id: l.id, companyId: l.companyId, label: l.label }); }}>עדכון</button>
+                    <button className="btn-ghost" onClick={() => { setValues({}); setEditing({ id: l.id, companyId: l.companyId, label: l.label }); }}>עדכון סיסמה</button>
                     {confirmDelete === l.id
                       ? <button className="btn-ghost text-rose-600 dark:text-rose-400" onClick={() => { setConfirmDelete(null); remove.mutate(l.id); }}>למחוק?</button>
                       : <button className="btn-ghost text-rose-600 hover:text-rose-700 dark:text-rose-400" onClick={() => setConfirmDelete(l.id)}>מחיקה</button>}
@@ -140,8 +153,13 @@ export function BankLoginsEditor({ onChange }: { onChange?: (logins: BankLoginIn
       {logins.data?.length === 0 && !editing && <p className="mb-4 text-sm text-zinc-500">עוד לא נשמרו פרטי כניסה. הסריקה צריכה לפחות חשבון אחד.</p>}
 
       {editing ? (
-        <form className="grid max-w-4xl gap-3 sm:grid-cols-3" autoComplete="off"
+        <form ref={formRef} className="grid max-w-4xl gap-3 sm:grid-cols-3" autoComplete="off"
           onSubmit={e => { e.preventDefault(); if (complete) save.mutate(); }}>
+          {editing.id && (
+            <p className="text-sm font-medium sm:col-span-3">
+              עדכון פרטי הכניסה של {companyName(editing.companyId)}: הקלידו את הסיסמה החדשה (שדה שנשאר ריק לא משתנה).
+            </p>
+          )}
           <label className="block">
             <span className="label">חברה</span>
             <select className="input" value={editing.companyId} disabled={!!editing.id}

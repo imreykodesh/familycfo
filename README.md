@@ -194,6 +194,9 @@ accounts, two cards, a mortgage, savings and a small stock portfolio. Delete `de
 - **When an update fails:** the "יומן ותקלות" page (`/logs`) shows each bank's last result with a Hebrew explanation of
   what probably happened and what to do (wrong password, SMS code not entered, the site is slow or changed, no Chrome…),
   the history of every update, and the log file. "הסבר עם העוזר" asks the data chat about that error.
+- **A wrong password isn't tried again:** when a bank says the user or password is wrong, the next updates skip that
+  login (each wrong try brings the bank closer to blocking the user) until it is saved again: Settings →
+  "חשבונות בנק וכרטיסי אשראי" → "עדכון סיסמה". The "לעדכון הסיסמה" link next to the failure opens it directly.
 - **Max asks "I'm not a robot":** since December 2026 Max's site shows a robot check to the browser the app opens.
   Tick "הצג חלון דפדפן בזמן העדכון" under the update button and press "עדכון נתונים"; when the Max window opens, tick
   "אני לא רובוט" (and solve the pictures if it shows any) within 5 minutes. The update then goes on by itself, and the

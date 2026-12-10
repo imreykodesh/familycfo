@@ -2,7 +2,7 @@ import type { DB } from '../db/connection.js';
 import { COMPANY_NAMES, MANUAL_ACCOUNT_ID } from '../db/migrations.js';
 import { latestBackup } from '../db/backup.js';
 import { IN_DESKTOP } from '../paths.js';
-import { explainScrapeError } from '../scrapeErrors.js';
+import { explainScrapeError, loginFixHref } from '../scrapeErrors.js';
 import { localDate } from '../ingest/normalize.js';
 import { addDays, daysBetween, getSetting, loadTransactions, today, type Tx } from './common.js';
 import { findDuplicateCharges } from './alerts.js';
@@ -76,11 +76,13 @@ function syncChecks(db: DB): HealthItem[] {
     const name = companyName(r.company);
     if (r.success) return { id: `sync:${r.company}`, kind: 'sync', status: 'ok', title: `המשיכה האחרונה מ${name} הצליחה` } as HealthItem;
     const why = explainScrapeError(r.error_type, r.error_message, r.page_state);
+    // a login problem is fixed where the logins are (desktop app); anything else starts from the log
+    const fixLogin = why.kind === 'login' && IN_DESKTOP;
     return {
       id: `sync:${r.company}`, kind: 'sync', status: 'problem',
       title: r.failures > 1 ? `המשיכה מ${name} נכשלה ${r.failures} פעמים ברצף` : `המשיכה האחרונה מ${name} נכשלה`,
       detail: `${why.title}. ${why.hint}${r.last_success ? ` הצלחה אחרונה: ${dmy(localDate(r.last_success))}.` : ''}`,
-      href: '/logs', hrefLabel: 'ליומן',
+      href: fixLogin ? loginFixHref(r.company) : '/logs', hrefLabel: fixLogin ? 'לעדכון הסיסמה' : 'ליומן',
     } as HealthItem;
   });
 }

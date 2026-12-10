@@ -1,5 +1,6 @@
 import type { DB } from './connection.js';
 import { BANK_COMPANIES, friendlyAccountName } from './migrations.js';
+import { refineErrorType } from '../scrapeErrors.js';
 import { dateKey, localDate, normalizeTransactions, type NormalizedTransaction, type ScrapedAccount } from '../ingest/normalize.js';
 
 export interface SaveResult {
@@ -149,10 +150,29 @@ export function recordScrapeRun(db: DB, run: {
   errorType?: string; errorMessage?: string; newTransactions?: number;
   /** a failed run: the bank page's URL and visible text when it closed */
   pageState?: string; startDate?: string;
+  /** the desktop app's login id */
+  loginId?: string;
 }): void {
   db.prepare(`
-    INSERT INTO scrape_runs (company, started_at, finished_at, success, error_type, error_message, new_transactions, page_state, start_date)
-    VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?)
+    INSERT INTO scrape_runs (company, started_at, finished_at, success, error_type, error_message, new_transactions, page_state, start_date, login_id)
+    VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?, ?)
   `).run(run.company, run.startedAt, run.success ? 1 : 0, run.errorType ?? null,
-    run.errorMessage ?? null, run.newTransactions ?? 0, run.pageState ?? null, run.startDate ?? null);
+    run.errorMessage ?? null, run.newTransactions ?? 0, run.pageState ?? null, run.startDate ?? null, run.loginId ?? null);
+}
+
+/**
+ * A login whose last attempt the bank refused for a wrong user / password, and that wasn't updated since: another
+ * attempt only brings the bank closer to blocking the user, so the scrape skips it until the login is saved again
+ * (`updatedAt`, ISO) — or the user checks it from Settings, which isn't skipped. Older runs recorded a vaguer type
+ * (Mizrahi's wrong-password page came back as a TIMEOUT), so the type is refined from the page they kept.
+ */
+export function wrongPasswordBlock(db: DB, login: { company: string; loginId?: string; updatedAt?: string }): { since: string } | null {
+  const last = db.prepare(`
+    SELECT started_at, error_type, page_state FROM scrape_runs
+    WHERE company = ? AND (? IS NULL OR login_id = ? OR login_id IS NULL)
+    ORDER BY id DESC LIMIT 1
+  `).get(login.company, login.loginId ?? null, login.loginId ?? null) as { started_at: string; error_type: string | null; page_state: string | null } | undefined;
+  if (!last || refineErrorType(last.error_type, last.page_state) !== 'INVALID_PASSWORD') return null;
+  if (login.updatedAt && login.updatedAt > last.started_at) return null;
+  return { since: last.started_at };
 }

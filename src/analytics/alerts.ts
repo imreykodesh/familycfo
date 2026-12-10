@@ -7,8 +7,9 @@ import { isOverdue, listPlanned } from './planned.js';
 import { seasonalPlan } from './seasonal.js';
 import { listChargeMoves, sameMerchant } from './chargeMoves.js';
 import { listIous } from './iou.js';
-import { explainScrapeError } from '../scrapeErrors.js';
+import { explainScrapeError, loginFixHref } from '../scrapeErrors.js';
 import { COMPANY_NAMES } from '../db/migrations.js';
+import { IN_DESKTOP } from '../paths.js';
 
 /** 2026-12-08 → 08.12.2026 */
 const dmy = (d: string) => d.slice(0, 10).split('-').reverse().join('.');
@@ -206,7 +207,8 @@ export function generateAlerts(db: DB, asOf = today()): AlertDraft[] {
   for (const r of runs.filter(r => !r.success)) {
     // in words: the raw error ("TIMEOUT waiting for url…") says little; the explanation says what to do
     const why = explainScrapeError(r.error_type, r.error_message, r.page_state);
-    drafts.push({ type: 'scrape_failed', severity: 'warning', dedupeKey: `scrape:${r.company}:${r.started_at.slice(0, 10)}`, href: '/health',
+    const href = why.kind === 'login' && IN_DESKTOP ? loginFixHref(r.company) : '/health';
+    drafts.push({ type: 'scrape_failed', severity: 'warning', dedupeKey: `scrape:${r.company}:${r.started_at.slice(0, 10)}`, href,
       title: `הסריקה של ${COMPANY_NAMES[r.company] ?? r.company} נכשלה: ${why.title}`, message: why.hint });
   }
 

@@ -4,7 +4,7 @@ import { CircleAlert, CircleCheck, FileText, History, RefreshCw, ScrollText, Spa
 import { api, qs, type LogLine, type ScrapeRun, type SyncStatus } from '../api';
 import { day } from '../format';
 import { Empty, ErrorBox, Loading, PageHeader, SectionTitle, Segmented } from '../components/ui';
-import { companyName } from '../components/ScrapeButton';
+import { companyName, LoginFixLink } from '../components/ScrapeButton';
 import { askAgent } from '../components/AgentChat';
 import { cn } from '@/lib/utils';
 
@@ -68,6 +68,7 @@ export default function Logs() {
                 <>
                   <div className="text-sm font-medium text-rose-700 dark:text-rose-300">{s.explanation?.title ?? s.errorType}</div>
                   {s.explanation && <p className="text-sm leading-relaxed text-muted-foreground">{s.explanation.hint}</p>}
+                  <div className="text-sm"><LoginFixLink company={s.company} explanation={s.explanation} /></div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     {s.failuresInARow > 1 && <span>{s.failuresInARow} ניסיונות כושלים ברצף</span>}
                     <span>הצלחה אחרונה: {s.lastSuccess ? when(s.lastSuccess) : 'אף פעם'}</span>

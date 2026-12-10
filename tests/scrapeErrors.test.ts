@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { explainScrapeError, isBotCheckUrl, refineErrorType } from '../src/scrapeErrors.js';
+import { recordScrapeRun, wrongPasswordBlock } from '../src/db/ingestRepo.js';
+import { testDb } from './helpers.js';
 
 // what the logs kept from real failures (Dec 2026)
 const MAX_BOT_URL = 'https://www.max.co.il/7f7c01e221604f25/?ssa=c8605ba4&ssc=https%3A%2F%2Fwww.max.co.il%2Flogin&ssk=botmanager_support@radware.com&ssm=1151';
@@ -42,8 +44,45 @@ describe('scrape errors in words', () => {
     expect(explainScrapeError('TIMEOUT', MIZRAHI_TIMEOUT).title).toBe('האתר לא הגיב בזמן');
   });
 
+  it('explains a login skipped after a wrong password', () => {
+    const why = explainScrapeError('LOGIN_SKIPPED', 'LOGIN_SKIPPED: …');
+    expect(why.title).toBe('לא ניסינו להתחבר, כדי שהבנק לא יחסום');
+    expect(why.kind).toBe('login');
+  });
+
   it('does not take a login form\'s labels for an error', () => {
     // "שם משתמש או סיסמה" alone is a label, not a complaint
     expect(refineErrorType('TIMEOUT', 'Visible text: שם משתמש או סיסמה כניסה')).toBe('TIMEOUT');
+  });
+});
+
+describe('a login the bank refused for a wrong password', () => {
+  const LOGIN = { company: 'mizrahi', loginId: 'login-1' };
+  const fail = (db: ReturnType<typeof testDb>, startedAt: string, pageState = MIZRAHI_WRONG, loginId: string | undefined = 'login-1') =>
+    recordScrapeRun(db, { company: 'mizrahi', startedAt, success: false, errorType: 'TIMEOUT', errorMessage: MIZRAHI_TIMEOUT, pageState, loginId });
+
+  it('is skipped until it is saved again', () => {
+    const db = testDb();
+    expect(wrongPasswordBlock(db, LOGIN)).toBeNull();
+    fail(db, '2026-12-10T07:07:48.791Z');
+    expect(wrongPasswordBlock(db, LOGIN)).toEqual({ since: '2026-12-10T07:07:48.791Z' });
+    // saved before the failure: still the same wrong password
+    expect(wrongPasswordBlock(db, { ...LOGIN, updatedAt: '2026-11-15T21:27:47.000Z' })).not.toBeNull();
+    // saved after it: try again
+    expect(wrongPasswordBlock(db, { ...LOGIN, updatedAt: '2026-12-10T09:00:00.000Z' })).toBeNull();
+  });
+
+  it('is tried again after any other result, and per login', () => {
+    const db = testDb();
+    fail(db, '2026-12-10T07:00:00.000Z');
+    recordScrapeRun(db, { company: 'mizrahi', startedAt: '2026-12-11T07:00:00.000Z', success: true, loginId: 'login-1' });
+    expect(wrongPasswordBlock(db, LOGIN)).toBeNull();
+    // a plain timeout (the site was slow) doesn't block
+    fail(db, '2026-12-12T07:00:00.000Z', '  URL: https://www.mizrahi-tefahot.co.il/login/index.html#/main/auth-page-he');
+    expect(wrongPasswordBlock(db, LOGIN)).toBeNull();
+    // another login of the same company is not blocked by this one
+    fail(db, '2026-12-13T07:00:00.000Z', MIZRAHI_WRONG, 'login-2');
+    expect(wrongPasswordBlock(db, LOGIN)).toBeNull();
+    expect(wrongPasswordBlock(db, { company: 'mizrahi', loginId: 'login-2' })).not.toBeNull();
   });
 });

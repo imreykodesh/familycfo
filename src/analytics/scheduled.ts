@@ -195,9 +195,11 @@ export function supersedeByLiabilities(db: DB): number {
       const single = sameAccount.find(m => m.kind === d.kind && near(m.amount, d.amount, 0.05))
         // a car loan entered as "loan" may have been detected as either kind
         ?? sameAccount.find(m => near(m.amount, d.amount, 0.05));
+      // the tracks of one debit, of its kind — or of either kind: a bank debit like "טפחות - לווים" is detected as a
+      // loan while the user entered its tracks as a mortgage
+      const covers = (items: ScheduledItem[]) => items.length > 1 && near(items.reduce((s, m) => s + m.amount, 0), d.amount, 0.15);
       const tracks = sameAccount.filter(m => m.kind === d.kind);
-      const tracksTotal = tracks.reduce((s, m) => s + m.amount, 0);
-      const covering = single ? [single] : tracks.length > 1 && near(tracksTotal, d.amount, 0.15) ? tracks : [];
+      const covering = single ? [single] : covers(tracks) ? tracks : covers(sameAccount) ? sameAccount : [];
       if (!covering.length) continue;
       if (d.status !== 'dismissed') { dismiss.run(d.id); superseded++; }
       // the user's items take the bank's description when theirs never appears on the statement

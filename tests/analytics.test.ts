@@ -104,6 +104,75 @@ describe('user-entered loans replace detected repayments', () => {
     // already dismissed: nothing more to do
     expect(supersedeByLiabilities(db)).toBe(0);
   });
+
+  it('dismisses a debit detected as a loan when the user entered its tracks as a mortgage', () => {
+    const db = testDb();
+    addAccount(db, 'mizrahi:1', 'bank');
+    const ins = db.prepare(`INSERT INTO scheduled_items (name, kind, amount, day_of_month, bank_account_id, match_pattern, liability_id, status)
+      VALUES (?, ?, ?, 15, 'mizrahi:1', ?, ?, ?)`);
+    const loan = (name: string) => Number(db.prepare(`INSERT INTO liabilities (name, type) VALUES (?, 'mortgage')`).run(name).lastInsertRowid);
+    // "טפחות - לווים (י)" is two debits a month that add up to one detected "loan"
+    const detected = Number(ins.run('טפחות - לווים (י)', 'loan', -5552.78, 'טפחות לווים י', null, 'suggested').lastInsertRowid);
+    ins.run('משכנתא מחזור', 'mortgage', -3757, 'טפחות לווים י', loan('a'), 'confirmed');
+    ins.run('משכנתא רכישה', 'mortgage', -1796.59, 'טפחות לווים י', loan('b'), 'confirmed');
+    expect(supersedeByLiabilities(db)).toBe(1);
+    expect(db.prepare(`SELECT status FROM scheduled_items WHERE id = ?`).pluck().get(detected)).toBe('dismissed');
+  });
+});
+
+describe('transfers between our own accounts in the forecast', () => {
+  // a standing order from Discount that funds the Mizrahi mortgage: five transfers a month, each arriving the same day
+  function setup(destinationBalanceDate = '2026-10-19 07:00:00') {
+    const db = testDb();
+    addAccount(db, 'discount:1', 'bank');
+    addAccount(db, 'mizrahi:1', 'bank');
+    for (const m of ['08', '09', '10']) {
+      for (const amount of [1260, 1260, 1180]) {
+        addTx(db, { account: 'discount:1', date: `2026-${m}-11`, description: 'הו"ק לחיים יפרח לסניף 20-403', amount: -amount, kind: 'transfer' });
+        addTx(db, { account: 'mizrahi:1', date: `2026-${m}-11`, description: 'זיכוי - בנק דיסקונט(י)', amount, kind: 'transfer' });
+      }
+    }
+    const input: ForecastInput = {
+      asOf: '2026-10-20', horizonEnd: '2026-11-30', cycleEnd: '2026-11-15', buffer: 0, cardCharges: [],
+      accounts: [
+        { id: 'discount:1', display_name: 'Discount', owner_member_id: 1, last_scraped_at: null, balance: 10000, balanceDate: '2026-10-20 07:00:00' },
+        { id: 'mizrahi:1', display_name: 'Mizrahi', owner_member_id: 1, last_scraped_at: null, balance: 300, balanceDate: destinationBalanceDate },
+      ],
+      scheduled: [
+        item({ id: 9, name: 'הו"ק לחיים יפרח לסניף 20-403', amount: -3700, day_of_month: 11, bank_account_id: 'discount:1', match_pattern: merchantKey('הו"ק לחיים יפרח לסניף 20-403') }),
+        item({ id: 46, name: 'משכנתא', kind: 'mortgage', amount: -3500, day_of_month: 15, bank_account_id: 'mizrahi:1' }),
+      ],
+      txs: loadTransactions(db),
+    };
+    return input;
+  }
+
+  it('moves the money from one account to the other instead of spending it', () => {
+    const f = projectForecast(setup());
+    const nov = f.events.filter(e => e.date === '2026-11-11');
+    expect(nov.map(e => [e.accountId, e.kind, e.amount])).toEqual([['discount:1', 'transfer', -3700], ['mizrahi:1', 'transfer', 3700]]);
+    // the total only loses the mortgage
+    expect(f.total.points.find(p => p.date === '2026-11-15')!.expected).toBe(10300 - 3500);
+    expect(f.remaining.scheduledOut).toBe(3500);
+    expect(f.remaining.income).toBe(0);
+  });
+
+  it('keeps a real payment an expense', () => {
+    const input = setup();
+    input.txs = input.txs.map(t => (t.accountId === 'discount:1' ? { ...t, kind: 'expense' } : t)).filter(t => t.accountId === 'discount:1');
+    const f = projectForecast(input);
+    expect(f.events.filter(e => e.date === '2026-11-11').map(e => [e.accountId, e.kind])).toEqual([['discount:1', 'fixed_expense']]);
+  });
+
+  it('adds to a stale account what reached it, and what it paid, since its balance', () => {
+    // Mizrahi's balance is from 1 Oct (its login fails): the 11 Oct transfer and the 15 Oct mortgage aren't in it
+    const input = setup('2026-10-01 07:00:00');
+    input.txs = input.txs.filter(t => !(t.accountId === 'mizrahi:1' && t.date >= '2026-10-01'));
+    const f = projectForecast(input);
+    const caughtUp = f.events.filter(e => e.date === '2026-10-21' && e.accountId === 'mizrahi:1').map(e => [e.kind, e.amount]);
+    expect(caughtUp).toEqual(expect.arrayContaining([['mortgage', -3500], ['transfer', 3700]]));
+    expect(f.accounts.find(a => a.accountId === 'mizrahi:1')!.points.find(p => p.date === '2026-10-21')!.expected).toBe(300 - 3500 + 3700);
+  });
 });
 
 describe('installments', () => {

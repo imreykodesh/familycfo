@@ -458,6 +458,11 @@ function SimpleOverview() {
             {data.allowance.shortfall > 0
               ? <>לפי היתרה בבנק והחיובים הידועים, החשבון יירד ל-<Money value={data.allowance.lowest.balance} /> ב-{day(data.allowance.lowest.date)}.</>
               : <>לפי היתרה בבנק והחיובים הידועים, אין כרגע מרווח להוצאות עד {day(data.allowance.bindingDate)}.</>}
+            {forecast.accounts.filter(a => a.stale).map(a => (
+              <span key={a.accountId} className="text-muted-foreground">
+                {' '}היתרה של {a.displayName} מ-{a.balanceDate ? day(a.balanceDate) : '—'} (לא התעדכנה), ומה שירד ממנה מאז הוערך לפי התשלומים הקבועים.
+              </span>
+            ))}
           </span>
           <span className="shrink-0 text-primary">לתזרים ←</span>
         </Link>

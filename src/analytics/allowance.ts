@@ -11,7 +11,8 @@ import { buildForecast, type Forecast } from './forecast.js';
 import { spendBaseline } from './cashflow.js';
 import { DAYS_PER_MONTH, seasonalPlan } from './seasonal.js';
 
-export interface AllowanceFlow { date: string; amount: number; name: string }
+/** transfer: money moving between our accounts — it moves the balances, but it isn't income or a payment */
+export interface AllowanceFlow { date: string; amount: number; name: string; transfer?: boolean }
 
 export interface AllowanceInput {
   asOf: string;
@@ -105,7 +106,7 @@ export function buildAllowance(db: DB, opts: { asOf?: string; filter?: TxFilter;
     // a reported / partly reported statement: only its certain part; a card with no statement yet stays an estimate
     const charge = e.kind === 'card_charge' && e.cardAccountId
       ? charges.find(c => c.cardAccountId === e.cardAccountId && c.chargeDate === e.date) : undefined;
-    flows.push({ date: e.date, name: e.name, amount: charge ? -committedCardAmount(charge) : e.amount });
+    flows.push({ date: e.date, name: e.name, amount: charge ? -committedCardAmount(charge) : e.amount, transfer: e.kind === 'transfer' });
   }
 
   const seasonal = seasonalPlan(db, { asOf, withSuggestions: false });
@@ -113,14 +114,14 @@ export function buildAllowance(db: DB, opts: { asOf?: string; filter?: TxFilter;
   const startBalance = forecast.accounts.reduce((s, a) => s + a.startBalance, 0);
   const result = computeAllowance({ asOf, until, startBalance, buffer: forecast.buffer, flows, reservePerDay });
   const pace = round(spendBaseline(db, filter, 6, asOf).dynamic / DAYS_PER_MONTH, 0);
-  const income = flows.filter(f => f.amount > 0).sort((a, b) => a.date.localeCompare(b.date));
+  const income = flows.filter(f => f.amount > 0 && !f.transfer).sort((a, b) => a.date.localeCompare(b.date));
   const nextIncome = income.find(f => f.date > result.bindingDate) ?? null;
 
   return {
     ...result,
     asOf, until, startBalance: round(startBalance), buffer: forecast.buffer,
     incoming: round(income.reduce((s, f) => s + f.amount, 0)),
-    outgoing: round(-flows.filter(f => f.amount < 0).reduce((s, f) => s + f.amount, 0)),
+    outgoing: round(-flows.filter(f => f.amount < 0 && !f.transfer).reduce((s, f) => s + f.amount, 0)),
     seasonal: { perMonth: seasonal.perMonth, reserve: round(reservePerDay * result.daysLeft, 0) },
     pace,
     status: result.perDay <= 0 ? 'none' : pace > 0 && result.perDay < pace ? 'tight' : 'ok',

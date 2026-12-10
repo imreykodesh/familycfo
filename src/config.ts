@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readFileSync, statSync } from 'fs';
 import type { Config } from './scraper.js';
 import { dataPath } from './paths.js';
 
@@ -9,7 +9,10 @@ export function readAccountsFile(file = ACCOUNTS_FILE): Config {
   if (!existsSync(file)) {
     throw new Error(`${file} not found — copy accounts.example.json to ${file} and fill in your bank logins`);
   }
-  return JSON.parse(readFileSync(file, 'utf-8'));
+  const config = JSON.parse(readFileSync(file, 'utf-8')) as Config;
+  // the file's last edit stands for every login in it: a login refused for a wrong password is tried after an edit
+  const updatedAt = statSync(file).mtime.toISOString();
+  return { ...config, accounts: (config.accounts ?? []).map(a => ({ ...a, updatedAt: a.updatedAt ?? updatedAt })) };
 }
 
 /**

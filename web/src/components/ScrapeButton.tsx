@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Circle, KeyRound, LoaderCircle, RefreshCw, X } from 'lucide-react';
-import { api, type ScrapeJob } from '../api';
+import { api, type ScrapeErrorExplanation, type ScrapeJob } from '../api';
+import { desktop } from '../desktop';
 import { Popover, PopoverContent, PopoverTrigger } from './kit/popover';
 import { cn } from '@/lib/utils';
 
@@ -12,6 +13,13 @@ const COMPANY_LABELS: Record<string, string> = {
   isracard: 'ישראכרט', amex: 'אמריקן אקספרס', max: 'מקס', visaCal: 'כאל', behatsdaa: 'בהצדעה', beyahadBishvilha: 'ביחד בשבילך',
 };
 export const companyName = (id: string) => COMPANY_LABELS[id] ?? id;
+/** Settings with the company's login open for editing (the desktop app; src/scrapeErrors.ts loginFixHref) */
+export const loginFixHref = (company: string) => `/settings?login=${encodeURIComponent(company)}#bank-logins`;
+/** A failure fixed by updating the login (wrong / expired password, skipped login): link straight to it */
+export function LoginFixLink({ company, explanation, onClick }: { company: string; explanation?: ScrapeErrorExplanation | null; onClick?: () => void }) {
+  if (!desktop || explanation?.kind !== 'login') return null;
+  return <Link to={loginFixHref(company)} onClick={onClick} className="font-medium text-primary hover:underline">לעדכון הסיסמה ←</Link>;
+}
 
 const rtf = new Intl.RelativeTimeFormat('he', { numeric: 'auto' });
 function ago(utc: string): string {
@@ -126,6 +134,7 @@ export function ScrapeButton() {
                     <div className="mt-0.5 space-y-0.5 text-xs">
                       <div className="font-medium text-red-600">{c.explanation.title}</div>
                       <div className="text-muted-foreground">{c.explanation.hint}</div>
+                      <LoginFixLink company={c.company} explanation={c.explanation} onClick={() => setOpen(false)} />
                     </div>
                   ) : c.error && <div className="mt-0.5 line-clamp-2 text-xs text-red-600" title={c.error} dir="auto">{c.error}</div>}
                 </div>

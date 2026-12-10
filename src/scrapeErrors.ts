@@ -34,7 +34,7 @@ const WRONG_LOGIN_TEXT = /(?:סיסמה|פרטים|פרטי (?:ה)?(?:הזדהו
  */
 export function refineErrorType(errorType: string | null | undefined, pageState?: string | null): string | undefined {
   const type = errorType ?? undefined;
-  if (type === 'INVALID_PASSWORD' || type === 'CHANGE_PASSWORD' || type === 'ACCOUNT_BLOCKED') return type;
+  if (type === 'INVALID_PASSWORD' || type === 'CHANGE_PASSWORD' || type === 'ACCOUNT_BLOCKED' || type === 'LOGIN_SKIPPED') return type;
   if (pageState && WRONG_LOGIN_TEXT.test(pageState)) return 'INVALID_PASSWORD';
   if (pageState && BOT_CHECK_TEXT.test(pageState)) return 'BOT_CHECK';
   return type;
@@ -43,14 +43,20 @@ export function refineErrorType(errorType: string | null | undefined, pageState?
 // the scraper's own login verdicts first; then message patterns, which explain a GENERIC / EXCEPTION better than its type
 const RULES: Rule[] = [
   {
+    // the scraper didn't even try: the previous attempt was refused for a wrong password (wrongPasswordBlock)
+    test: type => type === 'LOGIN_SKIPPED',
+    explain: { kind: 'login', retry: false, title: 'לא ניסינו להתחבר, כדי שהבנק לא יחסום',
+      hint: 'בפעם הקודמת הבנק כתב שהסיסמה או שם המשתמש שגויים. התוכנה לא תנסה שוב עד שתעדכנו את הסיסמה: הגדרות ← חשבונות בנק וכרטיסי אשראי ← "עדכון סיסמה". בדקו קודם שהכניסה עובדת באתר הבנק עצמו.' },
+  },
+  {
     test: type => type === 'INVALID_PASSWORD',
     explain: { kind: 'login', retry: false, title: 'שם משתמש או סיסמה שגויים',
-      hint: 'בדקו את פרטי ההתחברות (הגדרות ← חשבונות בנק וכרטיסי אשראי) מול האתר של הבנק. החלפתם סיסמה באתר הבנק? עדכנו אותה גם כאן. אל תנסו שוב לפני התיקון: אחרי כמה ניסיונות שגויים הבנק עלול לחסום את המשתמש.' },
+      hint: 'בדקו קודם שהכניסה עובדת באתר הבנק עצמו. החלפתם סיסמה באתר הבנק? עדכנו אותה גם כאן: הגדרות ← חשבונות בנק וכרטיסי אשראי ← "עדכון סיסמה". אל תנסו שוב לפני התיקון: אחרי כמה ניסיונות שגויים הבנק עלול לחסום את המשתמש.' },
   },
   {
     test: type => type === 'CHANGE_PASSWORD',
     explain: { kind: 'login', retry: false, title: 'הבנק מבקש להחליף סיסמה',
-      hint: 'היכנסו לאתר הבנק בדפדפן, החליפו סיסמה, ועדכנו את הסיסמה החדשה בהגדרות ← חשבונות בנק וכרטיסי אשראי.' },
+      hint: 'היכנסו לאתר הבנק בדפדפן, החליפו סיסמה, ועדכנו את הסיסמה החדשה גם כאן: הגדרות ← חשבונות בנק וכרטיסי אשראי ← "עדכון סיסמה".' },
   },
   {
     test: type => type === 'ACCOUNT_BLOCKED',
@@ -114,6 +120,9 @@ const RULES: Rule[] = [
       hint: 'נסו שוב מאוחר יותר. אם זה חוזר כמה ימים ברצף, כנראה הבנק שינה את האתר — עדכנו לגרסה חדשה של FamilyCFO (שבה הסורק מעודכן).' },
   },
 ];
+
+/** The screen that fixes a login failure (desktop app): Settings, with the company's login open for editing. */
+export const loginFixHref = (company: string) => `/settings?login=${encodeURIComponent(company)}#bank-logins`;
 
 const UNKNOWN: ScrapeErrorExplanation = {
   kind: 'unknown', retry: true, title: 'העדכון נכשל משגיאה לא מזוהה',

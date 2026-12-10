@@ -62,17 +62,17 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `index.ts` | `npm run scrape`: משיכה פעם אחת או לפי `SCHEDULE` |
 | `scraper.ts` | הרצת israeli-bank-scrapers: `scrapeAll`, `scrapeStartDate` (`from`: `max` = 5 שנים / תאריך / הגדרת חודשים), OTP של הפועלים. בדיקת "אני לא רובוט" (Radware במקס): `BOT_CHECK_SITES` (פותח את דף הכניסה לפני הספרייה; בחלון גלוי מחכה עד 5 דקות שהמשתמש יאשר, אירוע `bot_check`; בחלון נסתר נכשל אחרי 10 שניות), פרופיל דפדפן קבוע לחברה `browserProfileDir` = `data/browser-profiles/<company>` (לא בגיט) כדי שהאישור יישמר |
 | `browser.ts` | איתור Chrome/Edge מותקן או הורדת Chrome for Testing (`findBrowser`, `startBrowserDownload`) |
-| `config.ts` | פרטי הכניסה: `accounts.json` או ספק מהדסקטופ (`setConfigProvider`, `loadConfig`) |
+| `config.ts` | פרטי הכניסה: `accounts.json` או ספק מהדסקטופ (`setConfigProvider`, `loadConfig`); לכל כניסה `updatedAt` (מתי נשמרה; ב-`accounts.json` = זמן העריכה של הקובץ) |
 | `paths.ts` | `DATA_DIR` (`HOUSEHOLD_HOME`), `APP_DIR` (`HOUSEHOLD_APP_DIR`), `IN_DESKTOP` |
 | `pipeline.ts` | אחרי כל משיכה: שערים → סיווג (התנועות החדשות, וגם כל תנועה ישנה בלי קטגוריה — בלי API) → סוגים → חיובי כרטיס → העברות → קבועות → אימות מעבר כרטיס / ביטולים → הצעות → החזרים → התראות |
 | `categorizer.ts` | סיווג חיצוני אופציונלי (`category_api_url`) |
 | `log.ts` | קבצי יומן `data/logs` (14 יום): `installFileLog`, `readLogs` |
-| `scrapeErrors.ts` | הסבר בעברית לכשל משיכה (`explainScrapeError`); `refineErrorType`: הטקסט בדף הבנק הופך TIMEOUT / GENERIC ל-`INVALID_PASSWORD` ("פרטי ההזדהות שהזנת שגויים" במזרחי) או `BOT_CHECK`; `isBotCheckUrl` |
+| `scrapeErrors.ts` | הסבר בעברית לכשל משיכה (`explainScrapeError`); `refineErrorType`: הטקסט בדף הבנק הופך TIMEOUT / GENERIC ל-`INVALID_PASSWORD` ("פרטי ההזדהות שהזנת שגויים" במזרחי) או `BOT_CHECK`; `isBotCheckUrl`; `LOGIN_SKIPPED` (דילוג על כניסה עם סיסמה שגויה); `loginFixHref` = `/settings?login=<company>#bank-logins` |
 | `demo.ts` | בניית `demo.db` |
 | `db/connection.ts` | `openDb`, `getDb` (פותח ומריץ מיגרציות) |
-| `db/migrations.ts` | מיגרציות ממוספרות (אחרונה: 25). לא לערוך מיגרציה ששוחררה — רק להוסיף בסוף |
+| `db/migrations.ts` | מיגרציות ממוספרות (אחרונה: 26). לא לערוך מיגרציה ששוחררה — רק להוסיף בסוף |
 | `db/migrate.ts` | `runMigrations` |
-| `db/ingestRepo.ts` | שמירת חשבונות ותנועות שנמשכו (`saveScrapedAccount`, `recordScrapeRun`); לא דורס שדות שנערכו ידנית; תנועה ממתינה מתחלפת בתנועה שנקלטה מאותו יום בישראל, וממתינה שחברת האשראי כבר לא מחזירה נמחקת |
+| `db/ingestRepo.ts` | שמירת חשבונות ותנועות שנמשכו (`saveScrapedAccount`, `recordScrapeRun` עם `loginId`); `wrongPasswordBlock`: כניסה שהבנק דחה בגלל סיסמה שגויה ולא נשמרה מאז מדולגת במשיכה (לא בבדיקת חיבור); לא דורס שדות שנערכו ידנית; תנועה ממתינה מתחלפת בתנועה שנקלטה מאותו יום בישראל, וממתינה שחברת האשראי כבר לא מחזירה נמחקת |
 | `db/backup.ts` | גיבוי יומי של המסד (`dailyBackup`), תאריך הגיבוי האחרון (`latestBackup`) |
 | `db/importData.ts` | ייבוא משק בית קיים לדסקטופ (`importHousehold`) |
 | `ingest/normalize.ts` | זהות תנועה ומניעת כפילויות, `localDate`; לתנועה ממתינה בלי סכום חיוב (מקס) נותנים את סכום הקנייה, רק בשקלים |
@@ -91,7 +91,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `cashflow.ts` | `cashflowHistory`, `cycleSummary`, `summarizeCycle`, `monthIncome`, `expectedIncome`, `spendBaseline`, `historyRange` (טווח ההיסטוריה לפי חברה), `cyclesSince` |
 | `balances.ts` | `balanceHistory` (יתרה יומית/חודשית לאחור), `dataCoverage` (טווח תאריכים לכל חשבון) |
 | `budgets.ts` | `budgetStatus` |
-| `forecast.ts` | `buildForecast`, `bankBalances`, `planningPeriod` |
+| `forecast.ts` | `buildForecast`, `bankBalances`, `planningPeriod`; `transferDestination`: הוראת קבע שהשורות שלה הן העברה לחשבון אחר שלנו = אירוע `transfer` בשני החשבונות (לא הוצאה); חשבון שהיתרה שלו בת יותר מ-3 ימים מקבל מחר את מה שהגיע אליו ומה שירד ממנו מאז |
 | `cards.ts` | `upcomingCardCharges`, `installmentPlans`, `cardCommitments` |
 | `commitments.ts` | `monthPlan` |
 | `planned.ts` | הוצאות מתוכננות: `listPlanned`, `matchPlanned`, `plannedSpend` |
@@ -108,7 +108,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `simulator.ts` | סימולטור, טהור ובלי imports (רץ גם בדפדפן): `debtPlan` (בסיס / כדור שלג / מפולת, חודש אחרי חודש), `compareDebtPlans`, `debtQueue`, `cutImpact` |
 | `simulatorBase.ts` | הקלט של הסימולטור: `simulatorBase` (ממוצע לכל קטגוריה בחודשים המלאים, יעדי חיסכון, הלוואות עם יתרה, ריבית והחזר; מה חסר ולמה) |
 | `seasonal.ts` | קופה לאירועים צפויים: `seasonalPlan`, `monthlySetAside`, `suggestFromHistory`, `ensureSeasonalPot`, `settleSeasonalEvent`, `COMMON_EVENTS` |
-| `recurring.ts`, `scheduled.ts` | זיהוי קבועות, הצעות לפריטים קבועים |
+| `recurring.ts`, `scheduled.ts` | זיהוי קבועות, הצעות לפריטים קבועים; `supersedeByLiabilities` מבטל חיוב שזוהה כשהמסלולים שהמשתמש הזין מכסים אותו (גם הלוואה מול מסלולי משכנתא) |
 | `paybacks.ts` | הצעות להחזרים (`suggestPaybacks`, `samePerson`): ביט / פייבוקס = אותו סכום או חלק ממנו; העברה בנקאית = אותו סכום בדיוק עד 14 יום; כסף שנשלח לאדם = רק כשאותו אדם מחזיר. לא קבועות, לא מזומן, לא הכנסה קבועה, לא זיכויי כרטיס. הצעות שכבר לא מתאימות נמחקות בכל חישוב |
 | `alerts.ts`, `recommendations.ts` | התראות (`refreshAlerts`, `takeAlertsToNotify`) והמלצות |
 | `networth.ts`, `investments.ts`, `quotes.ts`, `fx.ts` | שווי נקי, תיק השקעות, מחירים מ-Yahoo, שערי בנק ישראל |
@@ -135,7 +135,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 |---|---|
 | `main.ts` | חלון, מגש, התראות, עדכונים, הפעלת השרת, ערוצי IPC |
 | `preload.ts` | הגשר היחיד לממשק: `window.familycfo` |
-| `credentials.ts` | פרטי כניסה לבנקים מוצפנים (safeStorage או סיסמת-על) |
+| `credentials.ts` | פרטי כניסה לבנקים מוצפנים (safeStorage או סיסמת-על); `updatedAt` בכל שמירה |
 | `vault.ts` | scrypt + AES-GCM לסיסמת-העל |
 | `shellEnv.ts` | PATH של מעטפת ההתחברות (כדי למצוא claude / gemini / kiro-cli) |
 | `build.mjs` | bundle עם esbuild ל-`build/desktop/` |
@@ -153,9 +153,9 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `components/charts.tsx` | גרפים |
 | `components/AgentChat.tsx` | חלון הצ'אט: קישורים `/…`, תשובות מהירות `ask:…`, תגיות שינוי, רענון אחרי שינוי, `askAgent()` |
 | `components/AgentSetup.tsx` | בחירת מודל, חיבור Kiro / Gemini |
-| `components/BankLogins.tsx`, `MasterPassword.tsx` | פרטי כניסה לבנקים בדסקטופ |
+| `components/BankLogins.tsx`, `MasterPassword.tsx` | פרטי כניסה לבנקים בדסקטופ; כפתור "עדכון סיסמה"; `?login=` פותח את הכניסה לעריכה |
 | `components/ImportDocuments.tsx` | כפתור „ייבוא דוח" (`ImportDocumentsButton`): PDF / תמונה → `data/reports` ← הצ'אט מייבא (skill `import-document`); JSON → ייבוא ישיר |
-| `components/ScrapeButton.tsx` | כפתור העדכון, OTP, הודעת "אשרו שאתם לא רובוט", "משיכת היסטוריה מלאה" |
+| `components/ScrapeButton.tsx` | כפתור העדכון, OTP, הודעת "אשרו שאתם לא רובוט", "משיכת היסטוריה מלאה"; `LoginFixLink` ("לעדכון הסיסמה" ליד כשל כניסה, גם ב-/logs ובהגדרות) |
 | `components/ManualEntry.tsx`, `ScheduledManager.tsx`, `CategoryReport.tsx`, `DayDetails.tsx`, `StartOfMonth.tsx` | טפסים ודוחות |
 | `pages/*.tsx` | מסך לכל נתיב (בטבלה הבאה). `Simulator.tsx` מייבא את `src/analytics/simulator.ts` ישירות (מותר ב-`server.fs.allow` של `web/vite.config.ts` — רק הקובץ הזה) |
 | `lib/visuals.tsx`, `lib/utils.ts` | אייקונים לקטגוריות, צבעים, `cn` |
@@ -184,7 +184,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `/events` | אירועים ותגיות | `id` |
 | `/businesses`, `/savings`, `/investments`, `/pension`, `/loans`, `/insurance`, `/categories` | | |
 | `/logs` | יומן ותקלות | |
-| `/settings` | הגדרות | `#members`, `#accounts` |
+| `/settings` | הגדרות | `#members`, `#accounts`, `#bank-logins`, `?login=<company או login id>` (פותח את הכניסה לעריכה) |
 | `/welcome` | אשף התחלה (דסקטופ) | |
 
 הצ'אט מקשר למסכים האלה (`agent/CLAUDE.md` → "Links into the app"). מסך או פרמטר חדש — לעדכן גם שם.
@@ -226,9 +226,9 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 `members`, `businesses`, `tags`, `budgets`, `balances`, `fx_rates`, `recurring_series`, `scheduled_items`, `planned_items`,
 `sinking_funds` (`kind`: general / seasonal), `seasonal_events`, `assets`, `asset_snapshots`, `asset_deposits`, `pension_reports`, `liabilities`, `liability_snapshots`,
 `insurance_policies`, `insurance_documents`, `holdings`, `quotes`, `quote_history`, `alerts` (`href`: המסך שמטפל בהתראה; ההתראה בדסקטופ פותחת אותו), `recommendation_states`,
-`month_closes` (חודש שנסגר: צילום מצב + חתימה), `month_close_checks` (התשובות לבדיקות), `charge_moves` (חיוב קבוע שמועבר או מבוטל: todo / moved / verified / failed), `iou`, `iou_payments` (הלוואות בין אנשים והחזרים), `reminders`, `scrape_runs`, `settings`, `schema_version`.
+`month_closes` (חודש שנסגר: צילום מצב + חתימה), `month_close_checks` (התשובות לבדיקות), `charge_moves` (חיוב קבוע שמועבר או מבוטל: todo / moved / verified / failed), `iou`, `iou_payments` (הלוואות בין אנשים והחזרים), `reminders`, `scrape_runs` (`login_id` = הכניסה בדסקטופ, מיגרציה 26), `settings`, `schema_version`.
 
-שינוי סכמה = מיגרציה חדשה בסוף `src/db/migrations.ts` (הבאה: 26) + עדכון הרשימה הזו.
+שינוי סכמה = מיגרציה חדשה בסוף `src/db/migrations.ts` (הבאה: 27) + עדכון הרשימה הזו.
 
 ### מפתחות `settings`
 | מפתח | משמעות |

@@ -29,6 +29,7 @@ export const KIND_LABELS: Record<string, string> = {
 };
 export const SCHEDULED_KIND_LABELS: Record<string, string> = {
   income: 'הכנסה', fixed_expense: 'הוצאה קבועה', loan: 'הלוואה', mortgage: 'משכנתא', card_charge: 'חיוב כרטיס', planned: 'הוצאה צפויה',
+  transfer: 'העברה בין החשבונות שלכם',
 };
 export const ASSET_TYPE_LABELS: Record<string, string> = {
   bank_savings: 'חיסכון בבנק', deposit: 'פיקדון', pension: 'פנסיה', keren_hishtalmut: 'קרן השתלמות', kupat_gemel: 'קופת גמל',
