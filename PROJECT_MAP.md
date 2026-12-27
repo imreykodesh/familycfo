@@ -123,8 +123,9 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `web.ts` | `localOnly` (חסימת Host/Origin זרים), `serveWeb` (הגשת `web/dist` עם CSP) |
 | `crud.ts` | `registerCrud`, `toApi`, `pickColumns` |
 | `csv.ts` | `sendCsv` |
-| `agent.ts` | הצ'אט: Claude / Gemini / Kiro, ההנחיות, הכלים, SSE |
-| `agentSetup.ts` | התקנה וחיבור של Kiro / Gemini, רשימת מודלים. **כתובת שרת ה-AI של Gemini** (`geminiServer()`, ברירת מחדל `https://imreykodesh.com/ai`; שרת תיווך ב-Cloudflare שבוחר AI Studio או Vertex לפי המפתח; בדיקת המפתח ורשימת המודלים עוברות ל-`<כתובת>/v1beta`, וה-Gemini CLI מקבל אותה ב-`GOOGLE_GEMINI_BASE_URL`; אין פנייה ישירה לגוגל ואין נפילה שקטה אליו). נשמרת ב-`<data>/gemini-server.txt`; כתובת ישנה (`onrender.com`, `workers.dev`, `googleapis.com`, `ai.imreykodesh.com`) מוחלפת אוטומטית בברירת המחדל |
+| `agent.ts` | הצ'אט: Claude / Gemini / Kiro, ההנחיות, הכלים, SSE. כששמור מפתח אנטי גרביטי (`ikchat.`) תחת Gemini, הצ'אט מנותב אוטומטית ל-`antigravityAgent.ts` |
+| `antigravityAgent.ts` | לקוח צ'אט וכלים (MCP `household` + `activate_skill`) מול שירות אנטי גרביטי של אמרי קודש (`https://imreykodesh.com/a/chat/v1/jobs/{uuid}` עם polling ו-`tool_calls`) |
+| `agentSetup.ts` | התקנה וחיבור של Kiro / Gemini, רשימת מודלים. תומך גם במפתח אנטי גרביטי של אמרי קודש (`ikchat.`, ללא `.codex.`) בשדה של Gemini: אימות ורשימת מודלים מול `https://imreykodesh.com/a/chat/v1/models`, ודחיית מפתחות קודקס עם הודעה ברורה. **כתובת שרת ה-AI של Gemini** (`geminiServer()`, ברירת מחדל `https://imreykodesh.com/ai`; שרת תיווך ב-Cloudflare שבוחר AI Studio או Vertex לפי המפתח; בדיקת המפתח ורשימת המודלים עוברות ל-`<כתובת>/v1beta`, וה-Gemini CLI מקבל אותה ב-`GOOGLE_GEMINI_BASE_URL`; אין פנייה ישירה לגוגל ואין נפילה שקטה אליו). נשמרת ב-`<data>/gemini-server.txt`; כתובת ישנה (`onrender.com`, `workers.dev`, `googleapis.com`, `ai.imreykodesh.com`) מוחלפת אוטומטית בברירת המחדל |
 | `scrapeJob.ts` | משיכה מהממשק: `startScrape({ from, showBrowser, checkOnly, loginIds })`, `submitOtp`; המצב (`GET /scrape`) כולל `otp` ו-`botCheck` (חברה שמחכה לאישור "לא רובוט") |
 | `scheduler.ts` | משיכה יומית בשעה קבועה (`scrape_time`) |
 | `appEvents.ts` | אירועים לאפליקציית הדסקטופ (`emitAppEvent`): `scrape-start`, `otp`, `bot-check` (האתר מחכה לאישור "לא רובוט"), `scrape-end`, `settings` |
@@ -152,7 +153,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `components/ui.tsx` | רכיבים משותפים: `Money`, `Stat`, `Modal`, `Picker`, `Segmented`, `PageHeader`, בוררים |
 | `components/charts.tsx` | גרפים |
 | `components/AgentChat.tsx` | חלון הצ'אט: קישורים `/…`, תשובות מהירות `ask:…`, תגיות שינוי, רענון אחרי שינוי, `askAgent()` |
-| `components/AgentSetup.tsx` | בחירת מודל, חיבור Kiro / Gemini |
+| `components/AgentSetup.tsx` | בחירת מודל, חיבור Kiro / Gemini (כולל תמיכה במפתח אנטי גרביטי של אמרי קודש וקישור להנפקה) |
 | `components/BankLogins.tsx`, `MasterPassword.tsx` | פרטי כניסה לבנקים בדסקטופ; כפתור "עדכון סיסמה"; `?login=` פותח את הכניסה לעריכה |
 | `components/ImportDocuments.tsx` | כפתור „ייבוא דוח" (`ImportDocumentsButton`): PDF / תמונה → `data/reports` ← הצ'אט מייבא (skill `import-document`); JSON → ייבוא ישיר |
 | `components/ScrapeButton.tsx` | כפתור העדכון, OTP, הודעת "אשרו שאתם לא רובוט", "משיכת היסטוריה מלאה"; `LoginFixLink` ("לעדכון הסיסמה" ליד כשל כניסה, גם ב-/logs ובהגדרות) |

@@ -94,7 +94,7 @@ export default function Settings() {
             Claude Code (<code dir="ltr">claude</code>) עם המנוי שלך. פותח גם את מסמכי הביטוח והדוחות שהעלית, כולל סריקות ותמונות.
           </>}
           {meta.settings.agent_provider === 'gemini' && <>
-            Gemini של Google. פותח גם את מסמכי הביטוח והדוחות שהעלית, כולל סריקות ותמונות.
+            Gemini של Google או מפתח אנטי גרביטי מאתר אמרי קודש (מתחיל ב-<code dir="ltr">ikchat.</code>). עם מפתח Google פותח גם סריקות ותמונות; עם מפתח אנטי גרביטי קורא קובצי PDF דיגיטליים ונתונים דרך MCP.
           </>}
           {meta.settings.agent_provider === 'kiro' && <>
             Kiro עם החשבון שלך. פותח גם את מסמכי הביטוח והדוחות שהעלית (קובצי PDF דיגיטליים; סריקה או צילום — רק עם Claude או Gemini).

@@ -8,7 +8,8 @@ import type { DB } from '../db/connection.js';
 import { cycleStartDay, getSetting, today } from '../analytics/common.js';
 import { POLICIES_DIR, REPORTS_DIR } from './routes/insurance.js';
 import { APP_DIR, IN_DESKTOP, dataPath } from '../paths.js';
-import { GEMINI_DEFAULT_MODEL, GEMINI_NO_CREDIT, isGeminiNoCredit, findKiro, geminiApiKey, geminiCommand, geminiServer, isModelId, kiroEnv, modelSettingKey } from './agentSetup.js';
+import { GEMINI_DEFAULT_MODEL, GEMINI_NO_CREDIT, isAntigravityKey, isCodexAccountKey, isGeminiNoCredit, findKiro, geminiApiKey, geminiCommand, geminiServer, isModelId, kiroEnv, listModels, modelSettingKey, selectAntigravityDefaultModel } from './agentSetup.js';
+import { runAntigravityChat } from './antigravityAgent.js';
 import { dataCoverage } from '../analytics/balances.js';
 
 /**
@@ -371,7 +372,7 @@ const STARTERS: Record<AgentProvider, (db: DB, message: string, sessionId: strin
 };
 
 /** Which provider a session id belongs to (Claude's ids carry no prefix). */
-const providerOfSession = (id: string): AgentProvider => (id.startsWith('gemini-') ? 'gemini' : id.startsWith('kiro-') ? 'kiro' : 'claude');
+const providerOfSession = (id: string): AgentProvider => (id.startsWith('gemini-') || id.startsWith('ag-') ? 'gemini' : id.startsWith('kiro-') ? 'kiro' : 'claude');
 
 export function agentRoutes(app: FastifyInstance, db: DB): void {
   app.get('/api/agent', async () => ({ provider: agentProvider(db), providers: AGENT_PROVIDERS }));
@@ -387,6 +388,39 @@ export function agentRoutes(app: FastifyInstance, db: DB): void {
     // a conversation started with another provider can't be continued here — start a new one
     const sessionId = requested && providerOfSession(requested) === provider
       ? (provider === 'gemini' ? requested.replace(/^gemini-/, '') : requested) : undefined;
+
+    if (provider === 'gemini') {
+      const apiKey = geminiApiKey();
+      if (isCodexAccountKey(apiKey)) {
+        return reply.code(400).send({ error: 'המפתח שהוזן הוא מפתח קודקס, ואינו מתאים לשדה Gemini / אנטי גרביטי.' });
+      }
+      if (isAntigravityKey(apiKey)) {
+        let model = getSetting(db, modelSettingKey('gemini'), '').trim();
+        if (!model || !isModelId(model)) {
+          const list = await listModels('gemini');
+          model = list.defaultModel || selectAntigravityDefaultModel(list.models) || 'gemini-4-neon-medium';
+        }
+        const abort = new AbortController();
+        reply.hijack();
+        reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
+        const emit: Emit = event => { if (!reply.raw.writableEnded) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`); };
+        reply.raw.on('close', () => abort.abort());
+        await runAntigravityChat({
+          apiKey: apiKey!,
+          model,
+          systemPrompt: `${systemPrompt(db, 'kiro')}\n\n${standingInstructions()}`,
+          message,
+          sessionId: requested && requested.startsWith('ag-') ? requested : undefined,
+          mcpServer: householdServer('kiro'),
+          skillsDir: SKILLS_DIR,
+          skillNames: skillNames(),
+          emit,
+          signal: abort.signal,
+        });
+        if (!reply.raw.writableEnded) reply.raw.end();
+        return;
+      }
+    }
 
     let run: Run;
     try {

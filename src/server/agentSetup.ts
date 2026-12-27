@@ -191,6 +191,27 @@ export function geminiApiKey(): string | null {
  * There is no fallback to Google: when the server doesn't answer, the user gets a clear error.
  */
 export const GEMINI_SERVER_DEFAULT = 'https://imreykodesh.com/ai';
+/** Personal Antigravity chat service on imreykodesh.com (`/a/chat/v1`, OpenAI-style jobs API). */
+export const ANTIGRAVITY_BASE_URL = 'https://imreykodesh.com/a/chat/v1';
+export const ANTIGRAVITY_CONNECT_URL = 'https://imreykodesh.com/ai-connect?provider=antigravity';
+const ACCOUNT_KEY_RE = /^ikchat\.[a-z0-9-]{1,34}\.(?:gabi\.)?(?:codex\.)?[a-f0-9]{64}$/;
+const CODEX_KEY_RE = /\.codex\.[a-f0-9]{64}$/;
+
+export const isAccountChatKey = (key: string | null | undefined): boolean => !!key && ACCOUNT_KEY_RE.test(key.trim());
+export const isCodexAccountKey = (key: string | null | undefined): boolean =>
+  !!key && ACCOUNT_KEY_RE.test(key.trim()) && CODEX_KEY_RE.test(key.trim());
+export const isAntigravityKey = (key: string | null | undefined): boolean =>
+  !!key && ACCOUNT_KEY_RE.test(key.trim()) && !CODEX_KEY_RE.test(key.trim());
+
+export function selectAntigravityDefaultModel(models: { id: string }[]): string | null {
+  const ids = models.map(m => m.id).filter(Boolean);
+  if (!ids.length) return null;
+  return ids.find(id => id.toLowerCase() === 'gemini-4-neon-medium')
+    ?? ids.find(id => /^gemini-.*-medium$/i.test(id))
+    ?? ids.find(id => /-medium$/i.test(id))
+    ?? ids.find(id => /-low$/i.test(id))
+    ?? ids[0];
+}
 /** Hosts an older setup may have saved (Render, Google, workers.dev, blocked ai.imreykodesh.com): replaced by the default. */
 const OLD_GEMINI_HOSTS = /^(?:ai\.imreykodesh\.com|(?:.+\.)?(?:onrender\.com|workers\.dev|googleapis\.com))$/i;
 
@@ -305,6 +326,38 @@ export function explainGeminiApiError(status: number, body: string): 'invalid' |
  */
 export async function checkGeminiKey(key: string): Promise<'ok' | 'invalid' | 'offline' | string> {
   const trimmed = key.trim();
+  if (isCodexAccountKey(trimmed)) {
+    return 'המפתח שהוזן הוא מפתח קודקס, ואינו מתאים לשדה Gemini / אנטי גרביטי.';
+  }
+  if (isAntigravityKey(trimmed)) {
+    try {
+      const res = await fetch(`${ANTIGRAVITY_BASE_URL}/models`, {
+        headers: { Authorization: `Bearer ${trimmed}`, Accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(25_000),
+      });
+      const body = await res.text();
+      if (/^\s*</.test(body) || res.headers.get('content-type')?.includes('text/html')) {
+        return `שירות אמרי קודש החזיר דף שגיאה זמני (קוד ${res.status}). נסו שוב בעוד רגע`;
+      }
+      if (res.status === 401 || res.status === 403) return 'invalid';
+      if (res.status !== 200) {
+        try {
+          const j = JSON.parse(body) as { error?: { message?: string } | string; message?: string };
+          const msg = typeof j.error === 'string' ? j.error : j.error?.message ?? j.message;
+          if (msg) return msg;
+        } catch { /* non-JSON */ }
+        return `שגיאה בבדיקת מפתח אנטי גרביטי (${res.status}). נסו שוב בעוד רגע`;
+      }
+      let parsed: { data?: unknown[]; models?: unknown[] } | null = null;
+      try { parsed = JSON.parse(body) as { data?: unknown[]; models?: unknown[] }; } catch { /* non-JSON */ }
+      const list = parsed?.data ?? parsed?.models;
+      if (!Array.isArray(list) || !list.length) return 'לא נמצאו מודלים בחשבון אנטי גרביטי.';
+      return 'ok';
+    } catch {
+      return 'offline';
+    }
+  }
   try {
     const res = await fetch(`${geminiBase()}/models?pageSize=100`, {
       headers: { 'x-goog-api-key': trimmed }, signal: AbortSignal.timeout(15_000),
@@ -447,7 +500,39 @@ async function kiroModels(force: boolean): Promise<ModelList> {
 /** Gemini: the models the key may use (Google's model list; no tokens used), only those that can chat. */
 async function geminiModels(force: boolean): Promise<ModelList> {
   const key = geminiApiKey();
-  if (!key) return { models: [], defaultModel: null, error: 'הזינו מפתח Gemini כדי לראות את המודלים' };
+  if (!key) return { models: [], defaultModel: null, error: 'הזינו מפתח Gemini או מפתח אנטי גרביטי כדי לראות את המודלים' };
+  if (isCodexAccountKey(key)) {
+    return { models: [], defaultModel: null, error: 'המפתח שהוזן הוא מפתח קודקס, ואינו מתאים לשדה Gemini / אנטי גרביטי.' };
+  }
+  if (isAntigravityKey(key)) {
+    return cached(`gemini:ag:${key.slice(-6)}`, force, async () => {
+      try {
+        const res = await fetch(`${ANTIGRAVITY_BASE_URL}/models`, {
+          headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+          redirect: 'error',
+          signal: AbortSignal.timeout(25_000),
+        });
+        const body = await res.text();
+        if (/^\s*</.test(body) || res.headers.get('content-type')?.includes('text/html')) {
+          return { models: [], defaultModel: null, error: `שירות אמרי קודש החזיר דף שגיאה זמני (קוד ${res.status})` };
+        }
+        if (res.status === 401 || res.status === 403) {
+          return { models: [], defaultModel: null, error: 'מפתח אנטי גרביטי אינו תקין או פג תוקף - הנפיקו מפתח חדש באתר אמרי קודש' };
+        }
+        if (res.status !== 200) {
+          return { models: [], defaultModel: null, error: `שגיאה בטעינת מודלים מאנטי גרביטי (${res.status})` };
+        }
+        const j = JSON.parse(body) as { data?: { id?: string; name?: string }[]; models?: { id?: string; name?: string }[] };
+        const raw = j.data ?? j.models ?? [];
+        const models: AgentModel[] = raw
+          .map(m => ({ id: String(m.id ?? m.name ?? '').trim(), name: String(m.name ?? m.id ?? '').trim() }))
+          .filter(m => m.id);
+        return { models, defaultModel: selectAntigravityDefaultModel(models) ?? 'gemini-4-neon-medium', source: 'antigravity' };
+      } catch {
+        return { models: [], defaultModel: null, error: 'אין חיבור לשירות אנטי גרביטי (imreykodesh.com) כרגע' };
+      }
+    });
+  }
   return cached(`gemini:${key.slice(-6)}`, force, async () => {
     try {
       const res = await fetch(`${geminiBase()}/models?pageSize=1000`, {
@@ -509,9 +594,18 @@ export function agentSetupRoutes(app: FastifyInstance): void {
   app.get('/api/agent/setup', async req => {
     const force = (req.query as { refresh?: string }).refresh === '1';
     const gemini = geminiCommand();
+    const key = geminiApiKey();
     return {
       kiro: { ...(await kiroStatus(force)), login: kiroLogin, install: kiroInstall },
-      gemini: { bundled: gemini.command !== 'gemini', hasKey: !!geminiApiKey(), keyFromEnv: !!process.env.GEMINI_API_KEY, server: geminiServer(), serverIsDefault: geminiServer() === GEMINI_SERVER_DEFAULT, serverFromEnv: !!normalizeGeminiServer(process.env.GEMINI_SERVER) },
+      gemini: {
+        bundled: gemini.command !== 'gemini',
+        hasKey: !!key,
+        keyType: key ? (isAntigravityKey(key) ? 'antigravity' : 'gemini') : null,
+        keyFromEnv: !!process.env.GEMINI_API_KEY,
+        server: geminiServer(),
+        serverIsDefault: geminiServer() === GEMINI_SERVER_DEFAULT,
+        serverFromEnv: !!normalizeGeminiServer(process.env.GEMINI_SERVER),
+      },
     };
   });
 

@@ -5,7 +5,7 @@ import { api } from '../api';
 interface TaskState { state: 'idle' | 'running' | 'success' | 'error'; message?: string; url?: string; code?: string }
 interface SetupStatus {
   kiro: { installed: boolean; loggedIn: boolean; account: string | null; login: TaskState; install: TaskState };
-  gemini: { bundled: boolean; hasKey: boolean; keyFromEnv: boolean; server: string; serverIsDefault: boolean; serverFromEnv: boolean };
+  gemini: { bundled: boolean; hasKey: boolean; keyType?: 'gemini' | 'antigravity' | null; keyFromEnv: boolean; server: string; serverIsDefault: boolean; serverFromEnv: boolean };
 }
 
 interface AgentModel { id: string; name: string; description?: string; contextTokens?: number; rate?: number }
@@ -82,7 +82,10 @@ function useSetup() {
 export function KiroSetup() {
   const qc = useQueryClient();
   const setup = useSetup();
-  const refresh = () => qc.invalidateQueries({ queryKey: ['agent-setup'] });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['agent-setup'] });
+    qc.invalidateQueries({ queryKey: ['agent-models'] });
+  };
   const login = useMutation({ mutationFn: (deviceFlow: boolean) => api.post('/agent/kiro/login', { deviceFlow }), onSuccess: refresh });
   const install = useMutation({ mutationFn: () => api.post('/agent/kiro/install', {}), onSuccess: refresh });
   const k = setup.data?.kiro;
@@ -151,38 +154,41 @@ export function GeminiSetup() {
   const qc = useQueryClient();
   const setup = useSetup();
   const [key, setKey] = useState('');
-  const refresh = () => qc.invalidateQueries({ queryKey: ['agent-setup'] });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['agent-setup'] });
+    qc.invalidateQueries({ queryKey: ['agent-models'] });
+  };
   const save = useMutation({ mutationFn: (k: string) => api.put('/agent/gemini/key', { key: k }), onSuccess: () => { setKey(''); refresh(); } });
   const remove = useMutation({ mutationFn: () => api.del('/agent/gemini/key'), onSuccess: refresh });
   const g = setup.data?.gemini;
   if (!g) return <p className="text-sm text-zinc-500">בודק את Gemini…</p>;
 
   if (g.hasKey) {
+    const isAg = g.keyType === 'antigravity';
     return (
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Dot ok />Gemini מחובר עם מפתח API. אפשר לשאול בצ׳אט (✨).
+          <Dot ok />{isAg ? 'מחובר עם מפתח אנטי גרביטי (אמרי קודש). אפשר לשאול בצ׳אט (✨).' : 'Gemini מחובר עם מפתח API. אפשר לשאול בצ׳אט (✨).'}
           {!g.keyFromEnv && <button className="btn btn-sm" onClick={() => remove.mutate()}>החלף מפתח</button>}
         </div>
-        <GeminiServerField server={g.server} isDefault={g.serverIsDefault} fromEnv={g.serverFromEnv} />
+        {!isAg && <GeminiServerField server={g.server} isDefault={g.serverIsDefault} fromEnv={g.serverFromEnv} />}
       </div>
     );
   }
   return (
     <div className="space-y-2 text-sm">
-      <p className="flex items-center gap-2"><Dot ok={false} />צריך מפתח Gemini API (פעם אחת, בחינם):</p>
+      <p className="flex items-center gap-2"><Dot ok={false} />צריך מפתח Gemini API או מפתח אנטי גרביטי (מאמרי קודש):</p>
       <ol className="list-decimal space-y-1 ps-5 text-zinc-600">
-        <li>פתחו את <a className="underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" dir="ltr">aistudio.google.com/apikey</a> והתחברו עם חשבון Google.</li>
-        <li>לחצו ״Create API key״ והעתיקו את המפתח.</li>
-        <li>הדביקו כאן ושמרו.</li>
+        <li>אפשרות א׳: פתחו את <a className="underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" dir="ltr">aistudio.google.com/apikey</a>, צרו מפתח והדביקו כאן.</li>
+        <li>אפשרות ב׳: הנפיקו <a className="underline" href="https://imreykodesh.com/ai-connect?provider=antigravity" target="_blank" rel="noreferrer">מפתח אנטי גרביטי באתר אמרי קודש</a> (מתחיל ב-<code dir="ltr">ikchat.</code>) והדביקו באותו שדה.</li>
       </ol>
       <div className="flex max-w-xl gap-2">
-        <input className="input" dir="ltr" type="password" placeholder="AIza… / AQ… / vx-…" value={key} onChange={e => setKey(e.target.value)} autoComplete="off" />
+        <input className="input" dir="ltr" type="password" placeholder="AIza… / AQ… / vx-… / ikchat.…" value={key} onChange={e => setKey(e.target.value)} autoComplete="off" />
         <button className="btn btn-primary" disabled={!key.trim() || save.isPending} onClick={() => save.mutate(key.trim())}>שמור</button>
       </div>
       {save.isError && <p className="text-red-600">{(save.error as Error).message}</p>}
       <GeminiServerField server={g.server} isDefault={g.serverIsDefault} fromEnv={g.serverFromEnv} />
-      {!g.bundled && <p className="text-xs text-zinc-500">Gemini CLI לא נמצא בהתקנה הזו. התקנה מחדש של האפליקציה (הגרסה האחרונה) תחזיר אותו.</p>}
+      {!g.bundled && <p className="text-xs text-zinc-500">Gemini CLI לא נמצא בהתקנה הזו. מפתח אנטי גרביטי עובד גם בלעדיו, ולהתקנת Gemini CLI יש להתקין מחדש את הגרסה האחרונה.</p>}
     </div>
   );
 }

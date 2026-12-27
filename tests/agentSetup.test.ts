@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ANTIGRAVITY_BASE_URL,
   GEMINI_NO_CREDIT,
   GEMINI_SERVER_DEFAULT,
   checkGeminiKey,
   checkGeminiServer,
   cleanGeminiKey,
   explainGeminiApiError,
+  isAntigravityKey,
+  isCodexAccountKey,
   isValidGeminiKey,
   normalizeGeminiServer,
+  selectAntigravityDefaultModel,
 } from '../src/server/agentSetup.js';
+import { runAntigravityJob } from '../src/server/antigravityAgent.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -131,5 +136,53 @@ describe('checkGeminiKey', () => {
     const err = await checkGeminiKey('AQ.any_key_123456789012345678');
     expect(err).not.toBe('ok');
     expect(err).not.toBe('offline');
+  });
+
+  it('recognizes Antigravity keys, rejects Codex keys, and checks /a/chat/v1/models', async () => {
+    const agKey = `ikchat.user1.${'a'.repeat(64)}`;
+    const legacyAgKey = `ikchat.user1.gabi.${'b'.repeat(64)}`;
+    const codexKey = `ikchat.user1.codex.${'c'.repeat(64)}`;
+
+    expect(isAntigravityKey(agKey)).toBe(true);
+    expect(isAntigravityKey(legacyAgKey)).toBe(true);
+    expect(isAntigravityKey(codexKey)).toBe(false);
+    expect(isCodexAccountKey(codexKey)).toBe(true);
+    expect(isValidGeminiKey(agKey)).toBe(true);
+
+    const codexErr = await checkGeminiKey(codexKey);
+    expect(codexErr).toContain('קודקס');
+
+    const mockFetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      data: [{ id: 'gemini-4-neon-medium' }, { id: 'gemini-4-flash-low' }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', mockFetch);
+    expect(await checkGeminiKey(agKey)).toBe('ok');
+    expect(mockFetch).toHaveBeenCalledWith(
+      `${ANTIGRAVITY_BASE_URL}/models`,
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${agKey}` }) }),
+    );
+    expect(selectAntigravityDefaultModel([{ id: 'other-high' }, { id: 'gemini-4-neon-medium' }])).toBe('gemini-4-neon-medium');
+  });
+
+  it('polls 202 pending responses in runAntigravityJob and returns completion JSON', async () => {
+    const agKey = `ikchat.user1.${'d'.repeat(64)}`;
+    const mockFetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'pending', retry_after_ms: 250 }), { status: 202 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'שלום מאנטי גרביטי' } }],
+        context_saved: true,
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', mockFetch);
+
+    const result = await runAntigravityJob({
+      apiKey: agKey,
+      body: { model: 'gemini-4-neon-medium', messages: [{ role: 'user', content: 'hi' }] },
+      pollDelaysMs: [10],
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(mockFetch.mock.calls[1]?.[1]?.method).toBe('GET');
+    expect((result.choices as any)?.[0]?.message?.content).toBe('שלום מאנטי גרביטי');
+    expect(typeof result.job).toBe('string');
   });
 });
