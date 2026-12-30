@@ -59,7 +59,9 @@ function runTool(exe: string, args: string[], input: string, timeoutMs: number, 
     // npm's .cmd shims need a shell on Windows: then every argument must be a plain token (they all are: fixed flags and a checked model id)
     if (shim && !args.every(a => SAFE_ARG.test(a))) { reject(new ToolError('ארגומנט לא תקין לתוכנה')); return; }
     // with a shell the path is quoted (a user folder may hold spaces)
-    const child = spawn(shim ? `"${exe}"` : exe, args, { cwd: dir, env: toolEnv(), windowsHide: true, shell: shim, stdio: ['pipe', 'pipe', 'pipe'] });
+    // an empty argument (--tools "") must stay an argument through cmd.exe
+    const argv = shim ? args.map(a => (a === '' ? '""' : a)) : args;
+    const child = spawn(shim ? `"${exe}"` : exe, argv, { cwd: dir, env: toolEnv(), windowsHide: true, shell: shim, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '', done = false;
     const finish = (r: RunResult | Error) => {
       if (done) return;
