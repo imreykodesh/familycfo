@@ -8,7 +8,7 @@ import type { DB } from '../db/connection.js';
 import { cycleStartDay, getSetting, today } from '../analytics/common.js';
 import { POLICIES_DIR, REPORTS_DIR } from './routes/insurance.js';
 import { APP_DIR, IN_DESKTOP, dataPath } from '../paths.js';
-import { GEMINI_DEFAULT_MODEL, GEMINI_NO_CREDIT, isAntigravityKey, isCodexAccountKey, isGeminiNoCredit, findKiro, geminiApiKey, geminiCommand, geminiServer, isModelId, kiroEnv, listModels, modelSettingKey, selectAntigravityDefaultModel } from './agentSetup.js';
+import { DIRECT_BASE, GEMINI_DEFAULT_MODEL, GEMINI_NO_CREDIT, accountKindOf, isGeminiNoCredit, findKiro, geminiApiKey, geminiCommand, geminiServer, isKeyProvider, isModelId, keyFits, kiroEnv, listModels, migrateAccountKey, modelSettingKey, providerKey, selectAntigravityDefaultModel, viaGateway, type KeyProvider } from './agentSetup.js';
 import { runAntigravityChat } from './antigravityAgent.js';
 import { dataCoverage } from '../analytics/balances.js';
 
@@ -26,14 +26,27 @@ import { dataCoverage } from '../analytics/balances.js';
  * folder of its own per conversation (`--resume` continues the last conversation of that folder).
  */
 
-export const AGENT_PROVIDERS = ['claude', 'gemini', 'kiro'] as const;
+/**
+ * Two ways to connect (user decision, 30.12.2026). API key: Gemini (Gemini CLI with the key, through the AI server),
+ * Kiro (ksk_, through imreykodesh.com), Anthropic and OpenAI. Local account, only through imreykodesh.com/a/chat/v1:
+ * Antigravity, Codex, Claude. Claude Code and Kiro CLI on this computer are not offered any more (they went straight
+ * to the provider): a saved choice of them becomes the Claude account / Kiro with an API key.
+ */
+export const AGENT_PROVIDERS = ['gemini', 'anthropic', 'openai', 'kiro-api', 'antigravity', 'codex', 'claude-account'] as const;
 export type AgentProvider = typeof AGENT_PROVIDERS[number];
+/** The local tools still in the code (not offered). */
+type CliProvider = 'claude' | 'gemini' | 'kiro';
 
-const PROVIDER_NAMES: Record<AgentProvider, string> = { claude: 'Claude Code (claude)', gemini: 'Gemini CLI (gemini)', kiro: 'Kiro CLI (kiro-cli)' };
+const PROVIDER_NAMES: Record<string, string> = {
+  claude: 'Claude Code (claude)', gemini: 'Gemini CLI (gemini)', kiro: 'Kiro CLI (kiro-cli)',
+  anthropic: 'Claude (Anthropic)', openai: 'GPT (OpenAI)', 'kiro-api': 'Kiro', antigravity: 'Antigravity', codex: 'Codex', 'claude-account': 'Claude',
+};
+const LEGACY_PROVIDERS: Record<string, AgentProvider> = { claude: 'claude-account', kiro: 'kiro-api' };
 
 export function agentProvider(db: DB): AgentProvider {
-  const p = process.env.AGENT_PROVIDER ?? getSetting(db, 'agent_provider', 'claude');
-  return (AGENT_PROVIDERS as readonly string[]).includes(p) ? p as AgentProvider : 'claude';
+  const raw = process.env.AGENT_PROVIDER ?? getSetting(db, 'agent_provider', 'gemini');
+  const p = LEGACY_PROVIDERS[raw] ?? raw;
+  return (AGENT_PROVIDERS as readonly string[]).includes(p) ? p as AgentProvider : 'gemini';
 }
 
 const AGENT_DIR = join(APP_DIR, 'agent');
@@ -48,7 +61,7 @@ function schemaText(db: DB): string {
   return tables.join(';\n');
 }
 
-const TOOLS_TEXT: Record<AgentProvider, string> = {
+const TOOLS_TEXT: Record<CliProvider, string> = {
   claude: `Your only tools are the household tools (api and sql to read, change to update data the user asked to change), Skill,
 and Read for the documents in ./docs/: insurance policies
 (./docs/policies, paths from api /insurance) and imported pension / insurance reports (./docs/reports, the file from api /pension).`,
@@ -62,7 +75,7 @@ Where the instructions or a skill say Read, use read_document.`,
 };
 
 /** `--model <id>` when the user picked one in Settings; nothing = the tool's own default. All three CLIs take --model. */
-function modelArgs(db: DB, provider: AgentProvider): string[] {
+function modelArgs(db: DB, provider: CliProvider): string[] {
   const model = getSetting(db, modelSettingKey(provider), '').trim() || (provider === 'gemini' ? GEMINI_DEFAULT_MODEL : '');
   return model && isModelId(model) ? ['--model', model] : [];
 }
@@ -74,7 +87,7 @@ function coverageText(db: DB): string {
 }
 
 /** Only what changes: the standing instructions and the skills live in agent/ (CLAUDE.md, .claude/skills). */
-function systemPrompt(db: DB, provider: AgentProvider = 'claude'): string {
+function systemPrompt(db: DB, provider: CliProvider = 'claude'): string {
   const members = (db.prepare(`SELECT id, name FROM members ORDER BY id`).all() as { id: number; name: string }[])
     .map(m => `${m.id}=${m.name}`).join(', ');
   const instructions = provider === 'claude' ? 'Follow the instructions in CLAUDE.md and use a skill when the question fits one.'
@@ -367,12 +380,12 @@ function startKiro(db: DB, message: string, sessionId: string | undefined): Run 
   };
 }
 
-const STARTERS: Record<AgentProvider, (db: DB, message: string, sessionId: string | undefined) => Run> = {
+const STARTERS: Record<CliProvider, (db: DB, message: string, sessionId: string | undefined) => Run> = {
   claude: startClaude, gemini: startGemini, kiro: startKiro,
 };
 
 /** Which provider a session id belongs to (Claude's ids carry no prefix). */
-const providerOfSession = (id: string): AgentProvider => (id.startsWith('gemini-') || id.startsWith('ag-') ? 'gemini' : id.startsWith('kiro-') ? 'kiro' : 'claude');
+const providerOfSession = (id: string): string => (id.startsWith('gemini-') ? 'gemini' : id.startsWith('ag-') ? 'tool-chat' : id.startsWith('kiro-') ? 'kiro' : 'claude');
 
 export function agentRoutes(app: FastifyInstance, db: DB): void {
   app.get('/api/agent', async () => ({ provider: agentProvider(db), providers: AGENT_PROVIDERS }));
@@ -384,21 +397,27 @@ export function agentRoutes(app: FastifyInstance, db: DB): void {
     if (!message?.trim()) return reply.code(400).send({ error: 'message is required' });
     if (requested && !/^[\w-]{8,80}$/.test(requested)) return reply.code(400).send({ error: 'bad sessionId' });
 
+    migrateAccountKey();
     const provider = agentProvider(db);
     // a conversation started with another provider can't be continued here — start a new one
     const sessionId = requested && providerOfSession(requested) === provider
       ? (provider === 'gemini' ? requested.replace(/^gemini-/, '') : requested) : undefined;
 
-    if (provider === 'gemini') {
-      const apiKey = geminiApiKey();
-      if (isCodexAccountKey(apiKey)) {
-        return reply.code(400).send({ error: 'המפתח שהוזן הוא מפתח קודקס, ואינו מתאים לשדה Gemini / אנטי גרביטי.' });
+    if (provider === 'gemini' && accountKindOf(geminiApiKey())) {
+      return reply.code(400).send({ error: 'זה מפתח של חשבון מקומי מאמרי קודש. בחרו את החשבון שלו בהגדרות ← עוזר AI, תחת "חשבון מקומי".' });
+    }
+    if (isKeyProvider(provider)) {
+      const apiKey = providerKey(provider);
+      if (!keyFits(provider, apiKey)) {
+        return reply.code(400).send({ error: `${PROVIDER_NAMES[provider]}: חסר מפתח, או שהמפתח שייך לספק אחר. הדביקו אותו בהגדרות ← עוזר AI.` });
       }
-      if (isAntigravityKey(apiKey)) {
-        let model = getSetting(db, modelSettingKey('gemini'), '').trim();
+      {
+        // No model chosen: the provider's pick from its live list (no fixed model names).
+        let model = getSetting(db, modelSettingKey(provider), '').trim();
         if (!model || !isModelId(model)) {
-          const list = await listModels('gemini');
-          model = list.defaultModel || selectAntigravityDefaultModel(list.models) || 'gemini-4-neon-medium';
+          const list = await listModels(provider);
+          model = list.defaultModel || selectAntigravityDefaultModel(list.models) || '';
+          if (!model) return reply.code(400).send({ error: list.error || `${PROVIDER_NAMES[provider]}: לא התקבלה רשימת מודלים` });
         }
         const abort = new AbortController();
         reply.hijack();
@@ -407,6 +426,7 @@ export function agentRoutes(app: FastifyInstance, db: DB): void {
         reply.raw.on('close', () => abort.abort());
         await runAntigravityChat({
           apiKey: apiKey!,
+          directBaseUrl: viaGateway(provider) ? undefined : DIRECT_BASE[provider as KeyProvider],
           model,
           systemPrompt: `${systemPrompt(db, 'kiro')}\n\n${standingInstructions()}`,
           message,
@@ -424,7 +444,7 @@ export function agentRoutes(app: FastifyInstance, db: DB): void {
 
     let run: Run;
     try {
-      run = STARTERS[provider](db, message, sessionId);
+      run = STARTERS.gemini(db, message, sessionId);
     } catch (err) {
       return reply.code(500).send({ error: `could not prepare the ${PROVIDER_NAMES[provider]} chat: ${(err as Error).message}` });
     }

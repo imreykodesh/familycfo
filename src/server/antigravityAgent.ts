@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID } from 'crypto';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { ANTIGRAVITY_BASE_URL, isAntigravityKey } from './agentSetup.js';
+import { ANTIGRAVITY_BASE_URL, isGatewayKey } from './agentSetup.js';
 
 export type AgEmit = (event: Record<string, unknown>) => void;
 
@@ -62,9 +62,9 @@ function parseErrorMessage(raw: string, status: number): string {
     const msg = typeof parsed.error === 'string' ? parsed.error : parsed.error?.message ?? parsed.message;
     if (msg) return msg;
   } catch { /* plain text */ }
-  if (status === 401 || status === 403) return 'מפתח אנטי גרביטי אינו תקין או פג תוקף. החליפו אותו בהגדרות ← עוזר AI';
-  if (status === 429) return 'הגעתם למגבלת השימוש הזמנית בחשבון אנטי גרביטי. נסו שוב מאוחר יותר או החליפו מודל';
-  return `שגיאה משירות אנטי גרביטי (${status}). נסו שוב בעוד רגע`;
+  if (status === 401 || status === 403) return 'המפתח אינו תקין או פג תוקף. החליפו אותו בהגדרות ← עוזר AI';
+  if (status === 429) return 'הגעתם למגבלת השימוש הזמנית בחשבון. נסו שוב מאוחר יותר או החליפו מודל';
+  return `שגיאה מהשירות (${status}). נסו שוב בעוד רגע`;
 }
 
 export interface AntigravityJobOptions {
@@ -78,7 +78,7 @@ export interface AntigravityJobOptions {
 
 export async function runAntigravityJob(opts: AntigravityJobOptions): Promise<Record<string, unknown>> {
   const key = opts.apiKey.trim();
-  if (!isAntigravityKey(key)) throw new Error('מפתח אנטי גרביטי אינו תקין.');
+  if (!isGatewayKey(key)) throw new Error('המפתח אינו מפתח של אמרי קודש או של Kiro.');
   const base = (opts.baseUrl ?? ANTIGRAVITY_BASE_URL).replace(/\/+$/, '');
   const jobId = randomUUID();
   const url = `${base}/jobs/${jobId}`;
@@ -103,7 +103,7 @@ export async function runAntigravityJob(opts: AntigravityJobOptions): Promise<Re
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         cancel();
-        throw new Error('תם הזמן בהמתנה לתשובה משירות אנטי גרביטי.');
+        throw new Error('תם הזמן בהמתנה לתשובה משירות אמרי קודש.');
       }
       const stepTimeout = AbortSignal.timeout(Math.min(remaining, 35_000));
       const active = opts.signal ? AbortSignal.any([opts.signal, stepTimeout]) : stepTimeout;
@@ -161,7 +161,7 @@ export async function runAntigravityJob(opts: AntigravityJobOptions): Promise<Re
 
       let data: unknown;
       try { data = JSON.parse(text); } catch { data = null; }
-      if (!data || typeof data !== 'object') throw new Error('תשובת השרת מאנטי גרביטי אינה תקינה.');
+      if (!data || typeof data !== 'object') throw new Error('תשובת השרת אינה תקינה.');
       const obj = data as Record<string, unknown>;
       if (obj.context_saved) obj.job = jobId;
       return obj;
@@ -169,6 +169,34 @@ export async function runAntigravityJob(opts: AntigravityJobOptions): Promise<Re
   } finally {
     opts.signal?.removeEventListener('abort', cancel);
   }
+}
+
+/**
+ * Anthropic / OpenAI with an API key: their OpenAI-compatible chat API (tools as tool_calls), straight to the provider.
+ * One request per round; the conversation is kept here.
+ */
+export async function runDirectChat(opts: { baseUrl: string; apiKey: string; body: Record<string, unknown>; signal?: AbortSignal }): Promise<Record<string, unknown>> {
+  const timeout = AbortSignal.timeout(DEFAULT_JOB_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opts.apiKey.trim()}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(opts.body),
+      redirect: 'error',
+      signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
+    });
+  } catch {
+    if (opts.signal?.aborted) throw new Error('הבקשה בוטלה.');
+    throw new Error('החיבור לספק נכשל. בדקו את החיבור לאינטרנט ונסו שוב.');
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    const err = new Error(parseErrorMessage(text, res.status)) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  try { return JSON.parse(text) as Record<string, unknown>; } catch { throw new Error('תשובת הספק אינה תקינה.'); }
 }
 
 class McpStdioClient {
@@ -237,6 +265,8 @@ export interface AntigravityChatParams {
   skillNames: string[];
   emit: AgEmit;
   signal?: AbortSignal;
+  /** Anthropic / OpenAI with an API key: straight to the provider instead of the imreykodesh.com job API. */
+  directBaseUrl?: string;
 }
 
 export async function runAntigravityChat(params: AntigravityChatParams): Promise<void> {
@@ -285,18 +315,22 @@ export async function runAntigravityChat(params: AntigravityChatParams): Promise
         messages: session.messages,
         tools,
         tool_choice: 'auto',
-        save_context: true,
+        ...(params.directBaseUrl ? {} : { save_context: true }),
       };
-      const reqBody = canDelta
+      const reqBody = canDelta && !params.directBaseUrl
         ? { ...baseBody, previous_job: prior.id, messages: session.messages.slice(prior.encoded.length) }
         : baseBody;
 
       let data: Record<string, unknown>;
-      try {
-        data = await runAntigravityJob({ apiKey: params.apiKey, body: reqBody, signal: params.signal });
-      } catch (err) {
-        if (!canDelta || (err as { status?: number }).status !== 410) throw err;
-        data = await runAntigravityJob({ apiKey: params.apiKey, body: baseBody, signal: params.signal });
+      if (params.directBaseUrl) {
+        data = await runDirectChat({ baseUrl: params.directBaseUrl, apiKey: params.apiKey, body: baseBody, signal: params.signal });
+      } else {
+        try {
+          data = await runAntigravityJob({ apiKey: params.apiKey, body: reqBody, signal: params.signal });
+        } catch (err) {
+          if (!canDelta || (err as { status?: number }).status !== 410) throw err;
+          data = await runAntigravityJob({ apiKey: params.apiKey, body: baseBody, signal: params.signal });
+        }
       }
       session.savedJob = typeof data.job === 'string' ? { id: data.job, encoded } : undefined;
 
@@ -311,7 +345,7 @@ export async function runAntigravityChat(params: AntigravityChatParams): Promise
       }
 
       if (!calls.length) {
-        if (!text.trim()) throw new Error('שירות אנטי גרביטי החזיר תשובה ריקה.');
+        if (!text.trim()) throw new Error('השירות החזיר תשובה ריקה.');
         session.messages.push({ role: 'assistant', content: text });
         session.updatedAt = Date.now();
         params.emit({ type: 'done', sessionId: fullSessionId, error: null });

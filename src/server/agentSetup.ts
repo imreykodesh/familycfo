@@ -194,14 +194,69 @@ export const GEMINI_SERVER_DEFAULT = 'https://imreykodesh.com/ai';
 /** Personal Antigravity chat service on imreykodesh.com (`/a/chat/v1`, OpenAI-style jobs API). */
 export const ANTIGRAVITY_BASE_URL = 'https://imreykodesh.com/a/chat/v1';
 export const ANTIGRAVITY_CONNECT_URL = 'https://imreykodesh.com/ai-connect?provider=antigravity';
-const ACCOUNT_KEY_RE = /^ikchat\.[a-z0-9-]{1,34}\.(?:gabi\.)?(?:codex\.)?[a-f0-9]{64}$/;
+/** Local account keys from /ai-connect: Antigravity has no tag, Codex and Claude carry theirs. */
+const ACCOUNT_KEY_RE = /^ikchat\.[a-z0-9-]{1,34}\.(?:gabi\.)?(?:(codex|claude)\.)?[a-f0-9]{64}$/;
 const CODEX_KEY_RE = /\.codex\.[a-f0-9]{64}$/;
+const KIRO_KEY_RE = /^ksk_[A-Za-z0-9_-]{16,512}$/;
+
+export const accountKindOf = (key: string | null | undefined): 'antigravity' | 'codex' | 'claude' | null => {
+  const m = ACCOUNT_KEY_RE.exec(String(key ?? '').trim());
+  return m ? ((m[1] as 'codex' | 'claude' | undefined) ?? 'antigravity') : null;
+};
+
+/**
+ * The chat's providers besides Gemini (user decision, 30.12.2026). API key: Kiro (ksk_, through imreykodesh.com),
+ * Anthropic and OpenAI (their OpenAI-compatible chat API). Local account, only through imreykodesh.com/a/chat/v1:
+ * Antigravity, Codex and Claude. Each key is kept in data/secrets/<provider>-key.
+ */
+export const KEY_PROVIDERS = ['kiro-api', 'anthropic', 'openai', 'antigravity', 'codex', 'claude-account'] as const;
+export type KeyProvider = typeof KEY_PROVIDERS[number];
+export const isKeyProvider = (p: string): p is KeyProvider => (KEY_PROVIDERS as readonly string[]).includes(p);
+/** Answered through imreykodesh.com (job API); the others go straight to the provider. */
+export const viaGateway = (p: string) => p === 'kiro-api' || p === 'antigravity' || p === 'codex' || p === 'claude-account';
+export const DIRECT_BASE: Partial<Record<KeyProvider, string>> = { anthropic: 'https://api.anthropic.com/v1', openai: 'https://api.openai.com/v1' };
+
+export function keyFits(provider: KeyProvider, raw: string | null | undefined): boolean {
+  const key = String(raw ?? '').trim();
+  if (!key) return false;
+  if (provider === 'kiro-api') return KIRO_KEY_RE.test(key);
+  const kind = accountKindOf(key);
+  if (provider === 'anthropic' || provider === 'openai') return kind === null && !KIRO_KEY_RE.test(key) && /^[\x21-\x7e]{20,400}$/.test(key);
+  return kind !== null && (kind === 'claude' ? 'claude-account' : kind) === provider;
+}
+
+const keyFile = (p: KeyProvider) => dataPath('secrets', `${p}-key`);
+export function providerKey(p: KeyProvider): string | null {
+  try { return readFileSync(keyFile(p), 'utf8').trim() || null; } catch { return null; }
+}
+function saveProviderKey(p: KeyProvider, key: string | null): void {
+  for (const k of modelCache.keys()) if (k.startsWith(`${p}:`)) modelCache.delete(k);
+  const file = keyFile(p);
+  const trimmed = key?.trim() || null;
+  if (!trimmed) { rmSync(file, { force: true }); return; }
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, trimmed, { mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* Windows: the user's own profile folder */ }
+}
+
+/** Until 30.12.2026 a local account key (ikchat.) could sit in the Gemini field: move it once to its own account. */
+export function migrateAccountKey(): KeyProvider | null {
+  if (process.env.GEMINI_API_KEY) return null;
+  const key = geminiApiKey();
+  const kind = accountKindOf(key);
+  if (!key || !kind) return null;
+  const target: KeyProvider = kind === 'claude' ? 'claude-account' : kind;
+  if (!providerKey(target)) saveProviderKey(target, key);
+  saveGeminiKey(null);
+  return target;
+}
 
 export const isAccountChatKey = (key: string | null | undefined): boolean => !!key && ACCOUNT_KEY_RE.test(key.trim());
 export const isCodexAccountKey = (key: string | null | undefined): boolean =>
   !!key && ACCOUNT_KEY_RE.test(key.trim()) && CODEX_KEY_RE.test(key.trim());
-export const isAntigravityKey = (key: string | null | undefined): boolean =>
-  !!key && ACCOUNT_KEY_RE.test(key.trim()) && !CODEX_KEY_RE.test(key.trim());
+export const isAntigravityKey = (key: string | null | undefined): boolean => accountKindOf(key) === 'antigravity';
+/** A key the imreykodesh.com chat service takes: a local account (ikchat.) or a Kiro API key (ksk_). */
+export const isGatewayKey = (key: string | null | undefined): boolean => accountKindOf(key) !== null || KIRO_KEY_RE.test(String(key ?? '').trim());
 
 export function selectAntigravityDefaultModel(models: { id: string }[]): string | null {
   const ids = models.map(m => m.id).filter(Boolean);
@@ -497,15 +552,13 @@ async function kiroModels(force: boolean): Promise<ModelList> {
     ?? { models: [], defaultModel: null, error: 'Kiro לא החזיר רשימת מודלים. נסו שוב בעוד רגע' });
 }
 
-/** Gemini: the models the key may use (Google's model list; no tokens used), only those that can chat. */
-async function geminiModels(force: boolean): Promise<ModelList> {
-  const key = geminiApiKey();
-  if (!key) return { models: [], defaultModel: null, error: 'הזינו מפתח Gemini או מפתח אנטי גרביטי כדי לראות את המודלים' };
-  if (isCodexAccountKey(key)) {
-    return { models: [], defaultModel: null, error: 'המפתח שהוזן הוא מפתח קודקס, ואינו מתאים לשדה Gemini / אנטי גרביטי.' };
-  }
-  if (isAntigravityKey(key)) {
-    return cached(`gemini:ag:${key.slice(-6)}`, force, async () => {
+/** The models of a local account or a Kiro API key, from imreykodesh.com (no tokens used). */
+async function gatewayModels(provider: KeyProvider, force: boolean): Promise<ModelList> {
+  const key = providerKey(provider);
+  if (!key) return { models: [], defaultModel: null, error: 'הדביקו את המפתח כדי לראות את המודלים' };
+  if (!keyFits(provider, key)) return { models: [], defaultModel: null, error: 'המפתח השמור שייך לספק אחר. החליפו אותו' };
+  {
+    return cached(`${provider}:${key.slice(-6)}`, force, async () => {
       try {
         const res = await fetch(`${ANTIGRAVITY_BASE_URL}/models`, {
           headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
@@ -517,21 +570,57 @@ async function geminiModels(force: boolean): Promise<ModelList> {
           return { models: [], defaultModel: null, error: `שירות אמרי קודש החזיר דף שגיאה זמני (קוד ${res.status})` };
         }
         if (res.status === 401 || res.status === 403) {
-          return { models: [], defaultModel: null, error: 'מפתח אנטי גרביטי אינו תקין או פג תוקף - הנפיקו מפתח חדש באתר אמרי קודש' };
+          return { models: [], defaultModel: null, error: provider === 'kiro-api' ? 'מפתח ה-API של Kiro אינו תקין או שבוטל' : 'המפתח אינו תקין או פג תוקף - הנפיקו מפתח חדש באתר אמרי קודש' };
         }
         if (res.status !== 200) {
-          return { models: [], defaultModel: null, error: `שגיאה בטעינת מודלים מאנטי גרביטי (${res.status})` };
+          return { models: [], defaultModel: null, error: `שגיאה בטעינת המודלים משירות אמרי קודש (${res.status})` };
         }
         const j = JSON.parse(body) as { data?: { id?: string; name?: string }[]; models?: { id?: string; name?: string }[] };
         const raw = j.data ?? j.models ?? [];
         const models: AgentModel[] = raw
           .map(m => ({ id: String(m.id ?? m.name ?? '').trim(), name: String(m.name ?? m.id ?? '').trim() }))
           .filter(m => m.id);
-        return { models, defaultModel: selectAntigravityDefaultModel(models) ?? 'gemini-4-neon-medium', source: 'antigravity' };
+        return { models, defaultModel: selectAntigravityDefaultModel(models), source: 'imreykodesh' };
       } catch {
-        return { models: [], defaultModel: null, error: 'אין חיבור לשירות אנטי גרביטי (imreykodesh.com) כרגע' };
+        return { models: [], defaultModel: null, error: 'אין חיבור לשירות אמרי קודש (imreykodesh.com) כרגע' };
       }
     });
+  }
+}
+
+/** Anthropic / OpenAI with an API key: their own model list, chat models only, newest first. */
+async function directModels(provider: 'anthropic' | 'openai', force: boolean): Promise<ModelList> {
+  const key = providerKey(provider);
+  if (!key) return { models: [], defaultModel: null, error: 'הדביקו מפתח API כדי לראות את המודלים' };
+  return cached(`${provider}:${key.slice(-6)}`, force, async () => {
+    try {
+      const res = await fetch(provider === 'anthropic' ? 'https://api.anthropic.com/v1/models?limit=100' : 'https://api.openai.com/v1/models', {
+        headers: provider === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.status === 401 || res.status === 403) return { models: [], defaultModel: null, error: 'המפתח נדחה (לא תקין או פג תוקף)' };
+      if (res.status !== 200) return { models: [], defaultModel: null, error: `שגיאה בטעינת המודלים (${res.status})` };
+      const j = await res.json() as { data?: { id: string; display_name?: string; created?: number }[] };
+      const rows = (j.data ?? []).filter(m => provider === 'anthropic'
+        ? m.id.startsWith('claude')
+        : /^(gpt-|o\d|chatgpt-)/.test(m.id) && !/embedding|whisper|tts|dall-e|realtime|audio|transcribe|image|search|moderation|instruct|-oss/i.test(m.id));
+      if (provider === 'openai') rows.sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
+      const models = rows.map(m => ({ id: m.id, name: m.display_name ?? m.id }));
+      const stable = models.filter(m => !/preview|latest|exp/.test(m.id));
+      const pref = provider === 'anthropic' ? /sonnet/ : /^gpt-\d+(\.\d+)?(-[a-z]+)?$/;
+      return { models, defaultModel: (stable.find(m => pref.test(m.id)) ?? stable[0] ?? models[0])?.id ?? null, source: 'api' };
+    } catch {
+      return { models: [], defaultModel: null, error: 'אין חיבור לספק כרגע' };
+    }
+  });
+}
+
+/** Gemini: the models the key may use (Google's model list; no tokens used), only those that can chat. */
+async function geminiModels(force: boolean): Promise<ModelList> {
+  const key = geminiApiKey();
+  if (!key) return { models: [], defaultModel: null, error: 'הזינו מפתח Gemini API כדי לראות את המודלים' };
+  if (accountKindOf(key)) {
+    return { models: [], defaultModel: null, error: 'זה מפתח של חשבון מקומי מאמרי קודש. בחרו את החשבון שלו תחת "חשבון מקומי".' };
   }
   return cached(`gemini:${key.slice(-6)}`, force, async () => {
     try {
@@ -550,10 +639,12 @@ async function geminiModels(force: boolean): Promise<ModelList> {
       const models = (j.models ?? [])
         .filter(m => m.name.startsWith('models/gemini') && m.supportedGenerationMethods?.includes('generateContent'))
         // speech / image / live / embedding variants can't answer a text chat with tools
-        .filter(m => !/(tts|image|live|audio|embedding|native-audio|robotics|computer-use|transcribe|banana)/i.test(m.name))
+        .filter(m => !/(embed|aqa|imagen|veo|tts|image|audio|speech|live|realtime|native|robotics|computer-use|learnlm|gemma|banana|lyria|music|transcri|diffusion|vision)/i.test(m.name))
         .map(m => ({ id: m.name.replace(/^models\//, ''), name: m.displayName ?? m.name, description: m.description, contextTokens: m.inputTokenLimit }))
         .sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }));
-      return { models, defaultModel: GEMINI_DEFAULT_MODEL, source: 'api' };
+      // Live list only (30.12.2026): the newest stable Flash of the key's own list.
+      const stable = models.filter(m => !/preview|exp|latest/.test(m.id));
+      return { models, defaultModel: (stable.find(m => /flash(?!-lite)/.test(m.id)) ?? stable[0] ?? models[0])?.id ?? null, source: 'api' };
     } catch {
       return { models: [], defaultModel: null, error: `אין חיבור לשרת ה-AI (${new URL(geminiServer()).host}) כרגע` };
     }
@@ -566,41 +657,35 @@ async function geminiModels(force: boolean): Promise<ModelList> {
  */
 export const GEMINI_DEFAULT_MODEL = 'gemini-flash-latest';
 
-/** Claude Code has no list command; these are the names it accepts for the newest model of each family. */
-function claudeModels(): ModelList {
-  return {
-    models: [
-      { id: 'opus', name: 'Opus', description: 'החזק ביותר, איטי ויקר יותר במכסת המנוי' },
-      { id: 'sonnet', name: 'Sonnet', description: 'מאוזן — מהיר ומדויק' },
-      { id: 'haiku', name: 'Haiku', description: 'המהיר והחסכוני ביותר' },
-    ],
-    defaultModel: null,
-    source: 'aliases',
-  };
-}
-
-export async function listModels(provider: 'claude' | 'gemini' | 'kiro', force = false): Promise<ModelList> {
-  return provider === 'kiro' ? kiroModels(force) : provider === 'gemini' ? geminiModels(force) : claudeModels();
+export type ListProvider = 'gemini' | 'kiro' | KeyProvider;
+export async function listModels(provider: ListProvider, force = false): Promise<ModelList> {
+  if (provider === 'gemini') return geminiModels(force);
+  if (provider === 'kiro') return kiroModels(force);
+  if (provider === 'anthropic' || provider === 'openai') return directModels(provider, force);
+  return gatewayModels(provider, force);
 }
 
 /** Setting key of the model chosen for a provider (empty / missing = the tool's own default). */
 export const modelSettingKey = (provider: string) => `agent_model_${provider}`;
-export const MODEL_SETTING_KEYS = ['agent_model_claude', 'agent_model_gemini', 'agent_model_kiro'];
+export const MODEL_SETTING_KEYS = ['agent_model_claude', 'agent_model_gemini', 'agent_model_kiro', ...KEY_PROVIDERS.map(p => `agent_model_${p}`)];
 export const isModelId = (v: string) => /^[\w.:/@-]{0,120}$/.test(v);
 
 // ---- routes ---------------------------------------------------------------------------------------------------------
 
 export function agentSetupRoutes(app: FastifyInstance): void {
-  app.get('/api/agent/setup', async req => {
-    const force = (req.query as { refresh?: string }).refresh === '1';
+  app.get('/api/agent/setup', async () => {
+    migrateAccountKey();
     const gemini = geminiCommand();
     const key = geminiApiKey();
     return {
-      kiro: { ...(await kiroStatus(force)), login: kiroLogin, install: kiroInstall },
+      keys: Object.fromEntries(KEY_PROVIDERS.map(p => {
+        const k = providerKey(p);
+        return [p, { hasKey: !!k, hint: k ? k.slice(-4) : null, fits: keyFits(p, k) }];
+      })),
       gemini: {
         bundled: gemini.command !== 'gemini',
         hasKey: !!key,
-        keyType: key ? (isAntigravityKey(key) ? 'antigravity' : 'gemini') : null,
+        keyType: key ? 'gemini' : null,
         keyFromEnv: !!process.env.GEMINI_API_KEY,
         server: geminiServer(),
         serverIsDefault: geminiServer() === GEMINI_SERVER_DEFAULT,
@@ -611,8 +696,34 @@ export function agentSetupRoutes(app: FastifyInstance): void {
 
   app.get('/api/agent/models', async (req, reply) => {
     const q = req.query as { provider?: string; refresh?: string };
-    if (q.provider !== 'claude' && q.provider !== 'gemini' && q.provider !== 'kiro') return reply.code(400).send({ error: 'provider must be claude, gemini or kiro' });
-    return listModels(q.provider, q.refresh === '1');
+    if (q.provider !== 'gemini' && !isKeyProvider(String(q.provider))) return reply.code(400).send({ error: `provider must be gemini or ${KEY_PROVIDERS.join(', ')}` });
+    return listModels(q.provider as ListProvider, q.refresh === '1');
+  });
+
+  // The key of a provider besides Gemini: must belong to it, then checked by reading its model list.
+  app.put('/api/agent/key/:provider', async (req, reply) => {
+    const provider = (req.params as { provider: string }).provider;
+    if (!isKeyProvider(provider)) return reply.code(400).send({ error: 'ספק לא מוכר' });
+    const key = cleanGeminiKey(String((req.body as { key?: unknown } | null)?.key ?? ''));
+    if (!keyFits(provider, key)) {
+      return reply.code(400).send({ error: provider === 'kiro-api' ? 'נדרש מפתח API של Kiro (מתחיל ב-ksk_), שנוצר ב-app.kiro.dev'
+        : viaGateway(provider) ? 'נדרש המפתח האישי של החשבון הזה מאתר אמרי קודש (ikchat.…). מפתח של ספק אחר אינו מתאים'
+          : 'זה לא נראה כמו מפתח API של הספק הזה (מפתח ikchat. או ksk_ שייך לספק אחר)' });
+    }
+    const before = providerKey(provider);
+    saveProviderKey(provider, key);
+    const list = await listModels(provider, true);
+    if (list.error && /נדחה|אינו תקין|בוטל/.test(list.error)) {
+      saveProviderKey(provider, before);
+      return reply.code(400).send({ error: list.error });
+    }
+    return { ok: true, verified: !list.error };
+  });
+  app.delete('/api/agent/key/:provider', async (req, reply) => {
+    const provider = (req.params as { provider: string }).provider;
+    if (!isKeyProvider(provider)) return reply.code(400).send({ error: 'ספק לא מוכר' });
+    saveProviderKey(provider, null);
+    return { ok: true };
   });
 
   app.post('/api/agent/kiro/login', async req => startKiroLogin((req.body as { deviceFlow?: boolean } | null)?.deviceFlow === true));
@@ -621,6 +732,9 @@ export function agentSetupRoutes(app: FastifyInstance): void {
   app.put('/api/agent/gemini/key', async (req, reply) => {
     const key = cleanGeminiKey(String((req.body as { key?: unknown } | null)?.key ?? ''));
     // Accept any key format (AIza…, AQ…, vx-…, password:key, sk-…) and let the AI server route it
+    if (accountKindOf(key) || KIRO_KEY_RE.test(key)) {
+      return reply.code(400).send({ error: 'המפתח שייך לספק אחר: מפתח ikchat. שייך לחשבון המקומי שלו, ומפתח ksk_ ל-Kiro' });
+    }
     if (!isValidGeminiKey(key)) {
       return reply.code(400).send({ error: 'זה לא נראה כמו מפתח תקין (נדרשים 20–400 תווים ללא רווחים, למשל AIza… / AQ… / vx-…)' });
     }

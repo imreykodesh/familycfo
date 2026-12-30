@@ -11,7 +11,7 @@ import { desktop } from '../desktop';
 import { BankLoginsEditor, LOGINS_SUBTITLE, SCHEDULE_SUBTITLE, ScrapeScheduleForm } from '../components/BankLogins';
 import { AccountSelect, CategorySelect, MemberSelect, PageHeader, Segmented } from '../components/ui';
 import { companyName, LoginFixLink } from '../components/ScrapeButton';
-import { GeminiSetup, KiroSetup, ModelPicker } from '../components/AgentSetup';
+import { GeminiSetup, KeySetup, ModelPicker } from '../components/AgentSetup';
 
 interface FxRow { currency: string; rate_to_ils: number; date: string; source: string }
 
@@ -85,29 +85,32 @@ export default function Settings() {
       </Section>
 
       <Section id="assistant" title="עוזר AI" icon={Sparkles} color="var(--chart-5)"
-        subtitle="איזה כלי עונה בצ׳אט (✨ בכותרת). בכל המקרים העוזר רץ במחשב שלך, עם החשבון שלך בכלי, ורואה את הנתונים רק לקריאה דרך שרת MCP מקומי.">
-        <Segmented value={(meta.settings.agent_provider ?? 'claude') as AgentProvider}
-          onChange={v => saveSettings.mutate({ agent_provider: v })}
-          options={[{ value: 'claude', label: 'Claude' }, { value: 'gemini', label: 'Gemini' }, { value: 'kiro', label: 'Kiro' }]} />
-        <div className="mt-3 max-w-3xl text-sm leading-relaxed text-zinc-500">
-          {(meta.settings.agent_provider ?? 'claude') === 'claude' && <>
-            Claude Code (<code dir="ltr">claude</code>) עם המנוי שלך. פותח גם את מסמכי הביטוח והדוחות שהעלית, כולל סריקות ותמונות.
-          </>}
-          {meta.settings.agent_provider === 'gemini' && <>
-            Gemini של Google או מפתח אנטי גרביטי מאתר אמרי קודש (מתחיל ב-<code dir="ltr">ikchat.</code>). עם מפתח Google פותח גם סריקות ותמונות; עם מפתח אנטי גרביטי קורא קובצי PDF דיגיטליים ונתונים דרך MCP.
-          </>}
-          {meta.settings.agent_provider === 'kiro' && <>
-            Kiro עם החשבון שלך. פותח גם את מסמכי הביטוח והדוחות שהעלית (קובצי PDF דיגיטליים; סריקה או צילום — רק עם Claude או Gemini).
-          </>}
-        </div>
-        <div className="mt-3">
-          {meta.settings.agent_provider === 'gemini' && <GeminiSetup />}
-          {meta.settings.agent_provider === 'kiro' && <KiroSetup />}
-        </div>
+        subtitle="מי עונה בצ׳אט (✨ בכותרת). שתי דרכי חיבור: מפתח API שיוצרים אצל הספק, או חשבון מקומי שמחברים פעם אחת באתר אמרי קודש. בכל מקרה הנתונים נקראים רק דרך שרת MCP מקומי במחשב שלך.">
         {(() => {
-          const provider = (meta.settings.agent_provider ?? 'claude') as AgentProvider;
+          const LEGACY: Record<string, AgentProvider> = { claude: 'claude-account', kiro: 'kiro-api' };
+          const raw = meta.settings.agent_provider ?? 'gemini';
+          const provider = (LEGACY[raw] ?? raw) as AgentProvider;
+          const accounts: AgentProvider[] = ['antigravity', 'codex', 'claude-account'];
+          const mode = accounts.includes(provider) ? 'account' : 'api';
           const key = `agent_model_${provider}`;
-          return <ModelPicker key={provider} provider={provider} value={meta.settings[key] ?? ''} onChange={id => saveSettings.mutate({ [key]: id })} />;
+          return <>
+            <Segmented value={mode} onChange={v => saveSettings.mutate({ agent_provider: v === 'account' ? 'antigravity' : 'gemini' })}
+              options={[{ value: 'api', label: 'מפתח API' }, { value: 'account', label: 'חשבון מקומי (דרך אמרי קודש)' }]} />
+            <div className="mt-3">
+              <Segmented value={provider} onChange={v => saveSettings.mutate({ agent_provider: v })}
+                options={mode === 'account'
+                  ? [{ value: 'antigravity', label: 'Antigravity' }, { value: 'codex', label: 'Codex' }, { value: 'claude-account', label: 'Claude' }]
+                  : [{ value: 'gemini', label: 'Gemini' }, { value: 'anthropic', label: 'Claude' }, { value: 'openai', label: 'GPT' }, { value: 'kiro-api', label: 'Kiro' }]} />
+            </div>
+            <div className="mt-3 max-w-3xl text-sm leading-relaxed text-zinc-500">
+              {provider === 'gemini' && <>Gemini של Google עם מפתח API, דרך שרת ה-AI של אמרי קודש. פותח גם סריקות ותמונות.</>}
+              {(provider === 'anthropic' || provider === 'openai') && <>מפתח API שלך, ישירות לספק. קורא קובצי PDF דיגיטליים ונתונים דרך MCP.</>}
+              {provider === 'kiro-api' && <>Kiro עם מפתח API, דרך שרת אמרי קודש. קורא קובצי PDF דיגיטליים ונתונים דרך MCP.</>}
+              {mode === 'account' && <>החשבון שלך מחובר באתר אמרי קודש, והשיחה עוברת רק דרכו. קורא קובצי PDF דיגיטליים ונתונים דרך MCP.</>}
+            </div>
+            <div className="mt-3">{provider === 'gemini' ? <GeminiSetup /> : <KeySetup key={provider} provider={provider} />}</div>
+            <ModelPicker key={`m-${provider}`} provider={provider} value={meta.settings[key] ?? ''} onChange={id => saveSettings.mutate({ [key]: id })} />
+          </>;
         })()}
       </Section>
 
