@@ -26,6 +26,8 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | מה | איך | הערות |
 |---|---|---|
 | בדיקה לפני commit | `npm run check` (`scripts/check.mjs`) | התקנה אם חסר → typecheck (API + דסקטופ) → typecheck (web) → בדיקות. בלי בנייה. `-- --clean`, `-- --skip-tests` |
+
+נבדק חי ב-30.12.2026 (שרת בדיקה בפורט 4391 עם תיקיית נתונים זמנית, בשרת הסוכנים): `GET /api/agent/setup` זיהה Kiro מותקן ומחובר ו-Codex, רשימות חיות מ-Kiro CLI (25 מודלים) ומ-Codex CLI, שיחה אמיתית דרך Kiro CLI (`claude-haiku-5.5`) ענתה מהנתונים, ו-Codex CLI ביקש את הכלי `sql` בחוזה `tool_calls` וענה מהתוצאה. Claude Code ו-Antigravity במחשב לא נבדקו חי (אינם מותקנים בשרת). בדיקות: `tests/localTools.test.ts` (Codex מדומה ב-PATH: רשימה, שני סבבים עם כלי, תוכנה חסרה).
 | קובץ התקנה לווינדוס | לחיצה כפולה על `build-windows.cmd` | התקנה (`npm ci`) אם `node_modules` חסר או ישן מ-`package-lock.json` → typecheck → בניית הממשק → bundle לדסקטופ → electron-builder → `release\`. רק על ווינדוס |
 | סנכרון גיט | לחיצה כפולה על `git-sync.cmd` (`git-sync.ps1`) | משיכה ודחיפה של הענף הנוכחי. של המשתמש — לא לשנות בלי בקשה מפורשת |
 | פיתוח | `npm run dev` / `npm run dev:demo` | |
@@ -123,9 +125,10 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `web.ts` | `localOnly` (חסימת Host/Origin זרים), `serveWeb` (הגשת `web/dist` עם CSP) |
 | `crud.ts` | `registerCrud`, `toApi`, `pickColumns` |
 | `csv.ts` | `sendCsv` |
-| `agent.ts` | הצ'אט, ההנחיות, הכלים, SSE. **שתי דרכי חיבור (החלטת המשתמש, 30.12.2026)**: `AGENT_PROVIDERS` - מפתח API: `gemini` (Gemini CLI עם המפתח, דרך שרת ה-AI), `anthropic`, `openai`, `kiro-api` (מפתח `ksk_` דרך אמרי קודש); חשבון מקומי: `antigravity`, `codex`, `claude-account` (רק דרך `https://imreykodesh.com/a/chat/v1`). כל הספקים חוץ מ-Gemini עוברים ב-`runAntigravityChat` (כלים כ-`tool_calls`, MCP `household`), Anthropic ו-OpenAI ישירות ל-`/chat/completions` התואם שלהם (`DIRECT_BASE`). Claude Code ו-Kiro CLI במחשב לא מוצעים יותר: `agentProvider` הופך שמירה ישנה של `claude` ל-`claude-account` ושל `kiro` ל-`kiro-api` (`startClaude`/`startKiro` נשארו בקוד ואינם נקראים). בלי מודל שנבחר - `defaultModel` מהרשימה החיה |
-| `antigravityAgent.ts` | לולאת הצ'אט והכלים (MCP `household` + `activate_skill`) לכל הספקים חוץ מ-Gemini: `runAntigravityJob` מול שירות אמרי קודש (`/a/chat/v1/jobs/{uuid}` עם polling, `save_context`/`previous_job`, מקבל מפתח `ikchat.` או `ksk_` - `isGatewayKey`), ו-`runDirectChat` (פרמטר `directBaseUrl`) ל-Anthropic ו-OpenAI במפתח API |
-| `agentSetup.ts` | חיבור ורשימת מודלים חיה: `geminiModels` (רשימת Google דרך שרת ה-AI, בלי דיבור, שמע, תמונה, live והטמעה; ברירת מחדל = Flash יציב מהרשימה), `gatewayModels` (`/a/chat/v1/models`), `directModels` (Anthropic, OpenAI). `KEY_PROVIDERS`, `keyFits`, `accountKindOf`, `isGatewayKey`, `viaGateway`, `providerKey` (קובץ `data/secrets/<provider>-key`), `migrateAccountKey` (מעביר פעם אחת מפתח `ikchat.` משדה Gemini לחשבון שלו). מפתח `ikchat.` או `ksk_` בשדה Gemini נדחה |
+| `agent.ts` | הצ'אט, ההנחיות, הכלים, SSE. **שלוש דרכי חיבור (החלטת המשתמש, 30.12.2026)**: `AGENT_PROVIDERS` - מקומי (תוכנה במחשב, עם ההתחברות שלה, ישירות לספק): `claude` (Claude Code) ו-`kiro` (Kiro CLI) כסוכנים מלאים עם MCP (`startClaude`, `startKiro`), ו-`codex-cli` (Codex CLI) ו-`agy-cli` (Antigravity CLI) כמודלי טקסט ב-`runAntigravityChat` עם `complete` (`localChat` ב-`localTools.ts`); מפתח API: `gemini` (Gemini CLI עם המפתח, דרך שרת ה-AI), `anthropic`, `openai`, `kiro-api` (מפתח `ksk_` דרך אמרי קודש); דרך אמרי קודש: `antigravity`, `codex`, `claude-account` (רק דרך `https://imreykodesh.com/a/chat/v1`). ספקי מפתח ואמרי קודש עוברים ב-`runAntigravityChat` (כלים כ-`tool_calls`, MCP `household`), Anthropic ו-OpenAI ישירות ל-`/chat/completions` התואם שלהם (`DIRECT_BASE`). היסטוריה: ב-30.12.2026 Claude Code ו-Kiro CLI הוסרו באותו יום והוחזרו בהמשך היום (ההמרה של `claude` ל-`claude-account` ושל `kiro` ל-`kiro-api` בוטלה). בלי מודל שנבחר - `defaultModel` מהרשימה החיה, ובתוכנה במחשב ברירת המחדל של החשבון |
+| `antigravityAgent.ts` | לולאת הצ'אט והכלים (MCP `household` + `activate_skill`) לכל הספקים חוץ מ-Gemini, Claude Code ו-Kiro CLI: `runAntigravityJob` מול שירות אמרי קודש (`/a/chat/v1/jobs/{uuid}` עם polling, `save_context`/`previous_job`, מקבל מפתח `ikchat.` או `ksk_` - `isGatewayKey`), `runDirectChat` (פרמטר `directBaseUrl`) ל-Anthropic ו-OpenAI במפתח API, ו-`complete` (30.12.2026) לתוכנה במחשב |
+| `localTools.ts` | Codex CLI ו-Antigravity CLI במחשב (30.12.2026): `findTool` (PATH, ב-Windows גם `.exe`/`.cmd` של npm, או `CODEX_PATH`/`AGY_PATH`/`CLAUDE_PATH`), `toolComplete` (תיקייה זמנית, בלי shell ובלי כלים: `codex exec --sandbox read-only -c features.shell_tool=false`, `agy --sandbox` עם stream-json; פרומפט ב-stdin), `toolModels` (Codex מ-`debug models`, Antigravity מ-`agy acp` (`initialize` ואז `session/new`), Claude Code מלחיצת היד `initialize`), `toolPrompt`/`readToolCalls` (אותו חוזה כמו `cf/canvas-chat.js` באתר: `{"tool_calls":[...]}`) ו-`localChat`. `toolFailure` ממפה שגיאות (מכסה, מודל, התחברות) להודעה בעברית |
+| `agentSetup.ts` | חיבור ורשימת מודלים חיה: `geminiModels` (רשימת Google דרך שרת ה-AI, בלי דיבור, שמע, תמונה, live והטמעה; ברירת מחדל = Flash יציב מהרשימה), `gatewayModels` (`/a/chat/v1/models`), `directModels` (Anthropic, OpenAI), `kiroModels` (Kiro CLI), `localToolModels` (Claude Code, Codex, Antigravity, דרך `localTools.ts`). `LIST_PROVIDERS`, `KEY_PROVIDERS`, `keyFits`, `accountKindOf`, `isGatewayKey`, `viaGateway`, `providerKey` (קובץ `data/secrets/<provider>-key`), `migrateAccountKey` (מעביר פעם אחת מפתח `ikchat.` משדה Gemini לחשבון שלו). מפתח `ikchat.` או `ksk_` בשדה Gemini נדחה. `GET /api/agent/setup` מחזיר גם `kiro` (מותקן, מחובר, משימות ההתקנה וההתחברות) ו-`tools` (Claude Code, Codex, Antigravity נמצאו או לא) |
 | `scrapeJob.ts` | משיכה מהממשק: `startScrape({ from, showBrowser, checkOnly, loginIds })`, `submitOtp`; המצב (`GET /scrape`) כולל `otp` ו-`botCheck` (חברה שמחכה לאישור "לא רובוט") |
 | `scheduler.ts` | משיכה יומית בשעה קבועה (`scrape_time`) |
 | `appEvents.ts` | אירועים לאפליקציית הדסקטופ (`emitAppEvent`): `scrape-start`, `otp`, `bot-check` (האתר מחכה לאישור "לא רובוט"), `scrape-end`, `settings` |
@@ -153,7 +156,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `components/ui.tsx` | רכיבים משותפים: `Money`, `Stat`, `Modal`, `Picker`, `Segmented`, `PageHeader`, בוררים |
 | `components/charts.tsx` | גרפים |
 | `components/AgentChat.tsx` | חלון הצ'אט: קישורים `/…`, תשובות מהירות `ask:…`, תגיות שינוי, רענון אחרי שינוי, `askAgent()` |
-| `components/AgentSetup.tsx` | `ModelPicker` (רשימה חיה לכל ספק, ריק = אוטומטי מהרשימה), `GeminiSetup` (מפתח API ושרת ה-AI), `KeySetup` (מפתח API של Anthropic / OpenAI / Kiro, או מפתח אישי של חשבון מקומי, עם קישור לחיבור או ליצירת מפתח). `KiroSetup` הוסר |
+| `components/AgentSetup.tsx` | `ModelPicker` (רשימה חיה לכל ספק, ריק = אוטומטי מהרשימה), `GeminiSetup` (מפתח API ושרת ה-AI), `KeySetup` (מפתח API של Anthropic / OpenAI / Kiro, או מפתח אישי של חשבון דרך אמרי קודש, עם קישור לחיבור או ליצירת מפתח), `KiroSetup` (התקנה והתחברות ל-Kiro CLI מהמסך, הוחזר ב-30.12.2026) ו-`LocalToolSetup` (Claude Code, Codex, Antigravity: נמצא במחשב או איך מתקינים) |
 | `components/BankLogins.tsx`, `MasterPassword.tsx` | פרטי כניסה לבנקים בדסקטופ; כפתור "עדכון סיסמה"; `?login=` פותח את הכניסה לעריכה |
 | `components/ImportDocuments.tsx` | כפתור „ייבוא דוח" (`ImportDocumentsButton`): PDF / תמונה → `data/reports` ← הצ'אט מייבא (skill `import-document`); JSON → ייבוא ישיר |
 | `components/ScrapeButton.tsx` | כפתור העדכון, OTP, הודעת "אשרו שאתם לא רובוט", "משיכת היסטוריה מלאה"; `LoginFixLink` ("לעדכון הסיסמה" ליד כשל כניסה, גם ב-/logs ובהגדרות) |
@@ -238,7 +241,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `balance_buffer` | יתרה מינימלית רצויה |
 | `scrape_months_back` | כמה חודשים אחורה לעדכן (1–24) |
 | `category_api_url` | שירות סיווג חיצוני (מקבל תיאורי תנועות) |
-| `agent_provider` | מפתח API: `gemini` / `anthropic` / `openai` / `kiro-api`; חשבון מקומי: `antigravity` / `codex` / `claude-account` (ערך ישן `claude` / `kiro` מומר בקריאה) |
+| `agent_provider` | מקומי: `agy-cli` / `codex-cli` / `claude` / `kiro`; מפתח API: `gemini` / `anthropic` / `openai` / `kiro-api`; דרך אמרי קודש: `antigravity` / `codex` / `claude-account` |
 | `agent_model_<provider>` (למשל `agent_model_gemini`, `agent_model_kiro-api`, `agent_model_claude-account`) | המודל לכל ספק (ריק = אוטומטי מהרשימה החיה) |
 | `scrape_time`, `scrape_catch_up` | משיכה יומית בדסקטופ |
 | `notify_scrape`, `notify_alerts` | התראות בדסקטופ |
@@ -277,7 +280,7 @@ React 19 + Vite + Tailwind 4 + TanStack Query + react-router 7, Electron + elect
 | `PORT`, `WEB_PORT` | פורטים (4310 / 5180) |
 | `ACCOUNTS_FILE` | קובץ פרטי הכניסה |
 | `SCRAPE_FROM` (`YYYY-MM-DD` / `max`), `SCRAPE_MONTHS`, `SCRAPE_ONLY`, `SHOW_BROWSER`, `SCHEDULE` | משיכה |
-| `AGENT_PROVIDER`, `CLAUDE_PATH`, `KIRO_PATH`, `GEMINI_API_KEY`, `GEMINI_SERVER` (כתובת שרת ה-AI; גובר על ההגדרה) | הצ'אט |
+| `AGENT_PROVIDER`, `CLAUDE_PATH`, `KIRO_PATH`, `CODEX_PATH`, `AGY_PATH` (נתיב לתוכנה במחשב; ריק = חיפוש ב-PATH), `GEMINI_API_KEY`, `GEMINI_SERVER` (כתובת שרת ה-AI; גובר על ההגדרה) | הצ'אט |
 | `LOG_DIR`, `LOG_KEEP_DAYS`, `LOG_LEVEL` | יומן |
 | `POLICIES_DIR`, `REPORTS_DIR`, `BROWSER_DIR`, `CATEGORY_API_URL` | תיקיות ושירותים |
 | `HOUSEHOLD_HOME`, `HOUSEHOLD_APP_DIR`, `HOUSEHOLD_DESKTOP`, `HOUSEHOLD_WEB_DIST`, `HOUSEHOLD_MCP_SCRIPT`, `HOUSEHOLD_GEMINI_SCRIPT`, `HOUSEHOLD_IMPORT_FROM`, `HOUSEHOLD_API`, `HOUSEHOLD_DOC_MODE`, `HOUSEHOLD_POLICIES_DIR`, `HOUSEHOLD_REPORTS_DIR` | פנימיים לדסקטופ ולצ'אט |

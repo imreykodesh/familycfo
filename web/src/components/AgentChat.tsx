@@ -33,7 +33,8 @@ const SKILL_LABELS: Record<string, string> = {
   'pension-review': 'סקירת פנסיה', 'portfolio-review': 'סקירת תיק השקעות', 'scrape-problem': 'בעיית עדכון',
 };
 export const PROVIDER_LABELS: Record<AgentProvider, string> = {
-  gemini: 'Gemini', anthropic: 'Claude (מפתח API)', openai: 'GPT', 'kiro-api': 'Kiro', antigravity: 'Antigravity', codex: 'Codex', 'claude-account': 'Claude (חשבון מקומי)',
+  'agy-cli': 'Antigravity (במחשב)', 'codex-cli': 'Codex (במחשב)', claude: 'Claude Code (במחשב)', kiro: 'Kiro CLI (במחשב)',
+  gemini: 'Gemini', anthropic: 'Claude (מפתח API)', openai: 'GPT', 'kiro-api': 'Kiro', antigravity: 'Antigravity', codex: 'Codex', 'claude-account': 'Claude (דרך אמרי קודש)',
 };
 
 /** Open the chat from anywhere with a question — sent right away, or left in the box to finish. */

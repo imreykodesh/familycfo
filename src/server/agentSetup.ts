@@ -4,6 +4,7 @@ import { homedir } from 'os';
 import { delimiter, dirname, join } from 'path';
 import type { FastifyInstance } from 'fastify';
 import { APP_DIR, IN_DESKTOP, dataPath } from '../paths.js';
+import { findTool, toolModels, type LocalTool } from './localTools.js';
 
 /**
  * Connecting the chat's AI tools from the app itself, without a terminal:
@@ -657,27 +658,45 @@ async function geminiModels(force: boolean): Promise<ModelList> {
  */
 export const GEMINI_DEFAULT_MODEL = 'gemini-flash-latest';
 
-export type ListProvider = 'gemini' | 'kiro' | KeyProvider;
+/** A tool on this computer (Claude Code, Codex, Antigravity): the models of its own sign-in. Empty choice = its default. */
+async function localToolModels(tool: LocalTool, force: boolean): Promise<ModelList> {
+  if (!findTool(tool)) return { models: [], defaultModel: null, error: 'התוכנה לא מותקנת במחשב הזה (או שאינה ב-PATH). אחרי ההתקנה וההתחברות צריך להפעיל מחדש את האפליקציה' };
+  return cached(`local:${tool}`, force, async () => {
+    try {
+      return { models: await toolModels(tool), defaultModel: null, source: 'tool' };
+    } catch (err) {
+      return { models: [], defaultModel: null, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+}
+
+export type ListProvider = 'gemini' | 'kiro' | LocalTool | KeyProvider;
+export const LIST_PROVIDERS: readonly string[] = ['gemini', 'kiro', 'claude', 'codex-cli', 'agy-cli', ...KEY_PROVIDERS];
 export async function listModels(provider: ListProvider, force = false): Promise<ModelList> {
   if (provider === 'gemini') return geminiModels(force);
   if (provider === 'kiro') return kiroModels(force);
+  if (provider === 'claude' || provider === 'codex-cli' || provider === 'agy-cli') return localToolModels(provider, force);
   if (provider === 'anthropic' || provider === 'openai') return directModels(provider, force);
   return gatewayModels(provider, force);
 }
 
 /** Setting key of the model chosen for a provider (empty / missing = the tool's own default). */
 export const modelSettingKey = (provider: string) => `agent_model_${provider}`;
-export const MODEL_SETTING_KEYS = ['agent_model_claude', 'agent_model_gemini', 'agent_model_kiro', ...KEY_PROVIDERS.map(p => `agent_model_${p}`)];
+export const MODEL_SETTING_KEYS = ['agent_model_claude', 'agent_model_gemini', 'agent_model_kiro', 'agent_model_codex-cli', 'agent_model_agy-cli', ...KEY_PROVIDERS.map(p => `agent_model_${p}`)];
 export const isModelId = (v: string) => /^[\w.:/@-]{0,120}$/.test(v);
 
 // ---- routes ---------------------------------------------------------------------------------------------------------
 
 export function agentSetupRoutes(app: FastifyInstance): void {
-  app.get('/api/agent/setup', async () => {
+  app.get('/api/agent/setup', async req => {
+    const force = (req.query as { refresh?: string }).refresh === '1';
     migrateAccountKey();
     const gemini = geminiCommand();
     const key = geminiApiKey();
     return {
+      // the tools on this computer: Kiro with its sign-in state and the buttons' tasks, the others found or not
+      kiro: { ...(await kiroStatus(force)), login: kiroLogin, install: kiroInstall },
+      tools: { claude: !!findTool('claude'), 'codex-cli': !!findTool('codex-cli'), 'agy-cli': !!findTool('agy-cli') },
       keys: Object.fromEntries(KEY_PROVIDERS.map(p => {
         const k = providerKey(p);
         return [p, { hasKey: !!k, hint: k ? k.slice(-4) : null, fits: keyFits(p, k) }];
@@ -696,7 +715,7 @@ export function agentSetupRoutes(app: FastifyInstance): void {
 
   app.get('/api/agent/models', async (req, reply) => {
     const q = req.query as { provider?: string; refresh?: string };
-    if (q.provider !== 'gemini' && !isKeyProvider(String(q.provider))) return reply.code(400).send({ error: `provider must be gemini or ${KEY_PROVIDERS.join(', ')}` });
+    if (!LIST_PROVIDERS.includes(String(q.provider))) return reply.code(400).send({ error: `provider must be one of ${LIST_PROVIDERS.join(', ')}` });
     return listModels(q.provider as ListProvider, q.refresh === '1');
   });
 

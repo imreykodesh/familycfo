@@ -2,7 +2,11 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 
+interface TaskState { state: 'idle' | 'running' | 'success' | 'error'; message?: string; url?: string; code?: string }
+
 interface SetupStatus {
+  kiro: { installed: boolean; loggedIn: boolean; account: string | null; login: TaskState; install: TaskState };
+  tools: Record<'claude' | 'codex-cli' | 'agy-cli', boolean>;
   keys: Record<string, { hasKey: boolean; hint: string | null; fits: boolean }>;
   gemini: { bundled: boolean; hasKey: boolean; keyType?: 'gemini' | 'antigravity' | null; keyFromEnv: boolean; server: string; serverIsDefault: boolean; serverFromEnv: boolean };
 }
@@ -67,6 +71,10 @@ function useSetup() {
     queryKey: ['agent-setup'],
     queryFn: () => api.get<SetupStatus>('/agent/setup'),
     // while a sign-in / install runs, keep checking until it ends
+    refetchInterval: q => {
+      const k = q.state.data?.kiro;
+      return k && (k.login.state === 'running' || k.install.state === 'running') ? 2000 : false;
+    },
   });
 }
 
@@ -112,6 +120,78 @@ export function KeySetup({ provider }: { provider: string }) {
         <button className="btn btn-primary" disabled={!key.trim() || save.isPending} onClick={() => save.mutate(key.trim())}>{save.isPending ? 'בודק…' : 'שמור'}</button>
       </div>
       {save.isError && <p className="text-red-600">{(save.error as Error).message}</p>}
+    </div>
+  );
+}
+
+/** Kiro: installed? signed in? — with buttons that do it from here (no terminal). */
+export function KiroSetup() {
+  const qc = useQueryClient();
+  const setup = useSetup();
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['agent-setup'] });
+    qc.invalidateQueries({ queryKey: ['agent-models'] });
+  };
+  const login = useMutation({ mutationFn: (deviceFlow: boolean) => api.post('/agent/kiro/login', { deviceFlow }), onSuccess: refresh });
+  const install = useMutation({ mutationFn: () => api.post('/agent/kiro/install', {}), onSuccess: refresh });
+  const k = setup.data?.kiro;
+  if (!k) return <p className="text-sm text-zinc-500">בודק את Kiro…</p>;
+
+  if (!k.installed) {
+    return (
+      <div className="space-y-2 text-sm">
+        <p className="flex items-center gap-2"><Dot ok={false} />Kiro CLI לא מותקן במחשב.</p>
+        <button className="btn btn-primary" disabled={k.install.state === 'running'} onClick={() => install.mutate()}>
+          {k.install.state === 'running' ? 'מתקין… (אשרו את חלון ההרשאות של Windows)' : 'התקן את Kiro'}
+        </button>
+        {k.install.state === 'error' && <p className="text-red-600">{k.install.message}</p>}
+      </div>
+    );
+  }
+  if (k.loggedIn) {
+    return (
+      <p className="flex items-center gap-2 text-sm"><Dot ok />מחובר ל-Kiro{k.account ? <> בתור <b dir="ltr">{k.account}</b></> : null}. אפשר לשאול בצ׳אט (✨).</p>
+    );
+  }
+  const running = k.login.state === 'running';
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="flex items-center gap-2"><Dot ok={false} />Kiro מותקן אבל לא מחובר.</p>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn btn-primary" disabled={running} onClick={() => login.mutate(false)}>
+          {running ? 'ממתין להתחברות בדפדפן…' : 'התחבר ל-Kiro'}
+        </button>
+        {!running && <button className="btn" onClick={() => login.mutate(true)}>התחבר עם קוד</button>}
+      </div>
+      {running && k.login.url && (
+        <p>אם הדפדפן לא נפתח: <a className="underline" href={k.login.url} target="_blank" rel="noreferrer" dir="ltr">{k.login.url}</a>
+          {k.login.code && <> · קוד: <b dir="ltr">{k.login.code}</b></>}</p>
+      )}
+      {k.login.state === 'error' && <p className="text-red-600">{k.login.message}</p>}
+    </div>
+  );
+}
+
+const TOOL_INFO: Record<'claude' | 'codex-cli' | 'agy-cli', { name: string; how: string }> = {
+  claude: { name: 'Claude Code', how: 'מתקינים את Claude Code מהאתר של Anthropic, ומתחברים בו פעם אחת עם המנוי (הפקודה claude).' },
+  'codex-cli': { name: 'Codex', how: 'מתקינים את Codex CLI של OpenAI, ומתחברים בו פעם אחת עם חשבון ChatGPT (הפקודה codex login).' },
+  'agy-cli': { name: 'Antigravity', how: 'מתקינים את Antigravity CLI של Google (הפקודה agy), ומתחברים בו פעם אחת.' },
+};
+
+/** A tool on this computer besides Kiro: found or not, and how to get it. */
+export function LocalToolSetup({ tool }: { tool: 'claude' | 'codex-cli' | 'agy-cli' }) {
+  const qc = useQueryClient();
+  const setup = useSetup();
+  const found = setup.data?.tools?.[tool];
+  if (setup.data == null) return <p className="text-sm text-zinc-500">בודק את התוכנה…</p>;
+  const info = TOOL_INFO[tool];
+  return (
+    <div className="space-y-2 text-sm">
+      {found
+        ? <p className="flex items-center gap-2"><Dot ok />{info.name} נמצא במחשב. הוא עונה עם החשבון שמחובר בו. אם הוא לא מחובר, הצ׳אט יגיד את זה.</p>
+        : <p className="flex items-center gap-2"><Dot ok={false} />{info.name} לא נמצא במחשב.</p>}
+      {!found && <p className="text-zinc-600">{info.how} אחר כך צריך להפעיל מחדש את האפליקציה.</p>}
+      <button className="btn btn-sm" onClick={() => { qc.invalidateQueries({ queryKey: ['agent-setup'] }); qc.invalidateQueries({ queryKey: ['agent-models'] }); }}>בדיקה שוב</button>
     </div>
   );
 }
