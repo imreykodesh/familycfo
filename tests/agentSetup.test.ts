@@ -12,8 +12,11 @@ import {
   isValidGeminiKey,
   normalizeGeminiServer,
   selectAntigravityDefaultModel,
+  accountKindOf,
+  keyFits,
+  viaGateway,
 } from '../src/server/agentSetup.js';
-import { runAntigravityJob } from '../src/server/antigravityAgent.js';
+import { runAntigravityJob, runDirectChat } from '../src/server/antigravityAgent.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -184,5 +187,46 @@ describe('checkGeminiKey', () => {
     expect(mockFetch.mock.calls[1]?.[1]?.method).toBe('GET');
     expect((result.choices as any)?.[0]?.message?.content).toBe('שלום מאנטי גרביטי');
     expect(typeof result.job).toBe('string');
+  });
+});
+
+describe('two connection methods (30.12.2026)', () => {
+  const hex = 'a'.repeat(64);
+  it('each key belongs to one provider', () => {
+    expect(accountKindOf(`ikchat.u.${hex}`)).toBe('antigravity');
+    expect(accountKindOf(`ikchat.u.claude.${hex}`)).toBe('claude');
+    expect(isAntigravityKey(`ikchat.u.claude.${hex}`)).toBe(false);
+    expect(keyFits('claude-account', `ikchat.u.claude.${hex}`)).toBe(true);
+    expect(keyFits('codex', `ikchat.u.claude.${hex}`)).toBe(false);
+    expect(keyFits('kiro-api', 'ksk_' + 'K'.repeat(24))).toBe(true);
+    expect(keyFits('kiro-api', `ikchat.u.${hex}`)).toBe(false);
+    expect(keyFits('anthropic', 'sk-ant-api03-' + 'x'.repeat(30))).toBe(true);
+    expect(keyFits('openai', `ikchat.u.${hex}`)).toBe(false);
+    expect(keyFits('openai', 'ksk_' + 'K'.repeat(24))).toBe(false);
+    expect(viaGateway('kiro-api') && viaGateway('claude-account') && !viaGateway('openai')).toBe(true);
+  });
+
+  it('a Kiro API key uses the imreykodesh.com job API', async () => {
+    const kiroKey = 'ksk_' + 'K'.repeat(24);
+    const mockFetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'ok' } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', mockFetch);
+    const r = await runAntigravityJob({ apiKey: kiroKey, body: { model: 'claude-sonnet-5', messages: [] } });
+    expect((r.choices as any)[0].message.content).toBe('ok');
+    expect(String(mockFetch.mock.calls[0]?.[0])).toMatch(new RegExp(`^${ANTIGRAVITY_BASE_URL}/jobs/`));
+    expect(mockFetch.mock.calls[0]?.[1]?.headers.Authorization).toBe(`Bearer ${kiroKey}`);
+    await expect(runAntigravityJob({ apiKey: 'sk-not-a-gateway-key-123456', body: {} })).rejects.toThrow();
+  });
+
+  it('an Anthropic / OpenAI key goes straight to the provider chat API', async () => {
+    const mockFetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 't1', type: 'function', function: { name: 'sql', arguments: '{}' } }] } }],
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', mockFetch);
+    const r = await runDirectChat({ baseUrl: 'https://api.anthropic.com/v1', apiKey: 'sk-ant', body: { model: 'claude-sonnet-5', messages: [] } });
+    expect((r.choices as any)[0].message.tool_calls[0].function.name).toBe('sql');
+    expect(mockFetch.mock.calls[0]?.[0]).toBe('https://api.anthropic.com/v1/chat/completions');
+    expect(mockFetch.mock.calls[0]?.[1]?.headers.Authorization).toBe('Bearer sk-ant');
   });
 });

@@ -32,7 +32,9 @@ const SKILL_LABELS: Record<string, string> = {
   'insurance-question': 'שאלה על פוליסה', 'insurance-review': 'סקירת ביטוחים',
   'pension-review': 'סקירת פנסיה', 'portfolio-review': 'סקירת תיק השקעות', 'scrape-problem': 'בעיית עדכון',
 };
-export const PROVIDER_LABELS: Record<AgentProvider, string> = { claude: 'Claude', gemini: 'Gemini', kiro: 'Kiro' };
+export const PROVIDER_LABELS: Record<AgentProvider, string> = {
+  gemini: 'Gemini', anthropic: 'Claude (מפתח API)', openai: 'GPT', 'kiro-api': 'Kiro', antigravity: 'Antigravity', codex: 'Codex', 'claude-account': 'Claude (חשבון מקומי)',
+};
 
 /** Open the chat from anywhere with a question — sent right away, or left in the box to finish. */
 export function askAgent(text: string, send = false) {
@@ -184,7 +186,7 @@ export function AgentChat() {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<Saved>(load);
   const agent = useQuery({ queryKey: ['agent'], queryFn: () => api.get<{ provider: AgentProvider }>('/agent'), staleTime: 60_000 });
-  const provider = PROVIDER_LABELS[agent.data?.provider ?? 'claude'];
+  const provider = PROVIDER_LABELS[agent.data?.provider ?? 'gemini'] ?? 'AI';
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
@@ -252,7 +254,7 @@ export function AgentChat() {
       setBusy(false);
       // the agent changed data: everything on screen may be stale. Kiro's text output doesn't report its
       // tool calls, so after a Kiro answer refresh anyway.
-      if (changed || agent.data?.provider === 'kiro') qc.invalidateQueries({ predicate: q => q.queryKey[0] !== 'scrape' });
+      if (changed || agent.data?.provider !== 'gemini') qc.invalidateQueries({ predicate: q => q.queryKey[0] !== 'scrape' });
       textarea.current?.focus();
     }
   }
