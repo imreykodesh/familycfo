@@ -292,8 +292,9 @@ export interface SyncStatus {
 /** One scrape of one company (GET /scrape/runs). */
 export interface ScrapeRun extends Omit<SyncStatus, 'lastSuccess' | 'failuresInARow'> { id: number; startDate: string | null; durationSeconds: number | null }
 export interface LogLine { time: string; level: 'debug' | 'info' | 'warn' | 'error'; source: string; text: string }
-/** API key: gemini, anthropic, openai, kiro-api. Local account (only through imreykodesh.com): antigravity, codex, claude-account. */
-export type AgentProvider = 'gemini' | 'anthropic' | 'openai' | 'kiro-api' | 'antigravity' | 'codex' | 'claude-account';
+/** On this computer: agy-cli, codex-cli, claude (Claude Code), kiro (Kiro CLI). API key: gemini, anthropic, openai, kiro-api.
+ * Account through imreykodesh.com only: antigravity, codex, claude-account. */
+export type AgentProvider = 'agy-cli' | 'codex-cli' | 'claude' | 'kiro' | 'gemini' | 'anthropic' | 'openai' | 'kiro-api' | 'antigravity' | 'codex' | 'claude-account';
 /** A one-off expense entered in advance, waiting for the card / bank to charge it. */
 export interface PlannedItem {
   id: number; description: string; amount: number; date: string; accountId: string; accountKind: string; installments: number;

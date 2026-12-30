@@ -267,6 +267,8 @@ export interface AntigravityChatParams {
   signal?: AbortSignal;
   /** Anthropic / OpenAI with an API key: straight to the provider instead of the imreykodesh.com job API. */
   directBaseUrl?: string;
+  /** A tool on this computer (Codex / Antigravity CLI, localTools.ts) answers each round instead of an HTTP API. */
+  complete?: (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }
 
 export async function runAntigravityChat(params: AntigravityChatParams): Promise<void> {
@@ -315,14 +317,16 @@ export async function runAntigravityChat(params: AntigravityChatParams): Promise
         messages: session.messages,
         tools,
         tool_choice: 'auto',
-        ...(params.directBaseUrl ? {} : { save_context: true }),
+        ...(params.directBaseUrl || params.complete ? {} : { save_context: true }),
       };
-      const reqBody = canDelta && !params.directBaseUrl
+      const reqBody = canDelta && !params.directBaseUrl && !params.complete
         ? { ...baseBody, previous_job: prior.id, messages: session.messages.slice(prior.encoded.length) }
         : baseBody;
 
       let data: Record<string, unknown>;
-      if (params.directBaseUrl) {
+      if (params.complete) {
+        data = await params.complete(baseBody);
+      } else if (params.directBaseUrl) {
         data = await runDirectChat({ baseUrl: params.directBaseUrl, apiKey: params.apiKey, body: baseBody, signal: params.signal });
       } else {
         try {

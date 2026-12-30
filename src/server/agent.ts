@@ -10,6 +10,7 @@ import { POLICIES_DIR, REPORTS_DIR } from './routes/insurance.js';
 import { APP_DIR, IN_DESKTOP, dataPath } from '../paths.js';
 import { DIRECT_BASE, GEMINI_DEFAULT_MODEL, GEMINI_NO_CREDIT, accountKindOf, isGeminiNoCredit, findKiro, geminiApiKey, geminiCommand, geminiServer, isKeyProvider, isModelId, keyFits, kiroEnv, listModels, migrateAccountKey, modelSettingKey, providerKey, selectAntigravityDefaultModel, viaGateway, type KeyProvider } from './agentSetup.js';
 import { runAntigravityChat } from './antigravityAgent.js';
+import { localChat } from './localTools.js';
 import { dataCoverage } from '../analytics/balances.js';
 
 /**
@@ -27,25 +28,23 @@ import { dataCoverage } from '../analytics/balances.js';
  */
 
 /**
- * Two ways to connect (user decision, 30.12.2026). API key: Gemini (Gemini CLI with the key, through the AI server),
- * Kiro (ksk_, through imreykodesh.com), Anthropic and OpenAI. Local account, only through imreykodesh.com/a/chat/v1:
- * Antigravity, Codex, Claude. Claude Code and Kiro CLI on this computer are not offered any more (they went straight
- * to the provider): a saved choice of them becomes the Claude account / Kiro with an API key.
+ * Three ways to connect (user decision, 30.12.2026). On this computer, with the tool's own sign-in, straight to its
+ * provider: Claude Code (`claude`) and Kiro CLI (`kiro`) as full agents with the household MCP server, and Codex CLI
+ * (`codex-cli`) and Antigravity CLI (`agy-cli`) as text models whose tool calls runAntigravityChat runs (localTools.ts).
+ * API key: Gemini (Gemini CLI with the key, through the AI server), Kiro (ksk_, through imreykodesh.com), Anthropic and
+ * OpenAI. Account through imreykodesh.com/a/chat/v1 only: Antigravity, Codex, Claude.
  */
-export const AGENT_PROVIDERS = ['gemini', 'anthropic', 'openai', 'kiro-api', 'antigravity', 'codex', 'claude-account'] as const;
+export const AGENT_PROVIDERS = ['agy-cli', 'codex-cli', 'claude', 'kiro', 'gemini', 'anthropic', 'openai', 'kiro-api', 'antigravity', 'codex', 'claude-account'] as const;
 export type AgentProvider = typeof AGENT_PROVIDERS[number];
-/** The local tools still in the code (not offered). */
+/** The tools that run as agents of their own (Gemini CLI runs with the Gemini API key). */
 type CliProvider = 'claude' | 'gemini' | 'kiro';
 
 const PROVIDER_NAMES: Record<string, string> = {
-  claude: 'Claude Code (claude)', gemini: 'Gemini CLI (gemini)', kiro: 'Kiro CLI (kiro-cli)',
+  claude: 'Claude Code (claude)', gemini: 'Gemini CLI (gemini)', kiro: 'Kiro CLI (kiro-cli)', 'codex-cli': 'Codex (codex)', 'agy-cli': 'Antigravity (agy)',
   anthropic: 'Claude (Anthropic)', openai: 'GPT (OpenAI)', 'kiro-api': 'Kiro', antigravity: 'Antigravity', codex: 'Codex', 'claude-account': 'Claude',
 };
-const LEGACY_PROVIDERS: Record<string, AgentProvider> = { claude: 'claude-account', kiro: 'kiro-api' };
-
 export function agentProvider(db: DB): AgentProvider {
-  const raw = process.env.AGENT_PROVIDER ?? getSetting(db, 'agent_provider', 'gemini');
-  const p = LEGACY_PROVIDERS[raw] ?? raw;
+  const p = process.env.AGENT_PROVIDER ?? getSetting(db, 'agent_provider', 'gemini');
   return (AGENT_PROVIDERS as readonly string[]).includes(p) ? p as AgentProvider : 'gemini';
 }
 
@@ -406,6 +405,30 @@ export function agentRoutes(app: FastifyInstance, db: DB): void {
     if (provider === 'gemini' && accountKindOf(geminiApiKey())) {
       return reply.code(400).send({ error: 'זה מפתח של חשבון מקומי מאמרי קודש. בחרו את החשבון שלו בהגדרות ← עוזר AI, תחת "חשבון מקומי".' });
     }
+    if (provider === 'codex-cli' || provider === 'agy-cli') {
+      // a tool on this computer, text only; its model '' = the tool's account default
+      const model = getSetting(db, modelSettingKey(provider), '').trim();
+      const abort = new AbortController();
+      reply.hijack();
+      reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      const emit: Emit = event => { if (!reply.raw.writableEnded) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`); };
+      reply.raw.on('close', () => abort.abort());
+      await runAntigravityChat({
+        apiKey: '',
+        model: isModelId(model) ? model : '',
+        complete: body => localChat(provider, isModelId(model) ? model : '', body, abort.signal),
+        systemPrompt: `${systemPrompt(db, 'kiro')}\n\n${standingInstructions()}`,
+        message,
+        sessionId: requested && requested.startsWith('ag-') ? requested : undefined,
+        mcpServer: householdServer('kiro'),
+        skillsDir: SKILLS_DIR,
+        skillNames: skillNames(),
+        emit,
+        signal: abort.signal,
+      });
+      if (!reply.raw.writableEnded) reply.raw.end();
+      return;
+    }
     if (isKeyProvider(provider)) {
       const apiKey = providerKey(provider);
       if (!keyFits(provider, apiKey)) {
@@ -444,7 +467,7 @@ export function agentRoutes(app: FastifyInstance, db: DB): void {
 
     let run: Run;
     try {
-      run = STARTERS.gemini(db, message, sessionId);
+      run = STARTERS[provider === 'claude' || provider === 'kiro' ? provider : 'gemini'](db, message, sessionId);
     } catch (err) {
       return reply.code(500).send({ error: `could not prepare the ${PROVIDER_NAMES[provider]} chat: ${(err as Error).message}` });
     }
