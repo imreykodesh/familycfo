@@ -173,9 +173,9 @@ export function KiroSetup() {
 }
 
 const TOOL_INFO: Record<'claude' | 'codex-cli' | 'agy-cli', { name: string; how: string }> = {
-  claude: { name: 'Claude Code', how: 'מתקינים את Claude Code מהאתר של Anthropic, ומתחברים בו פעם אחת עם המנוי (הפקודה claude).' },
-  'codex-cli': { name: 'Codex', how: 'מתקינים את Codex CLI של OpenAI, ומתחברים בו פעם אחת עם חשבון ChatGPT (הפקודה codex login).' },
-  'agy-cli': { name: 'Antigravity', how: 'מתקינים את Antigravity CLI של Google (הפקודה agy), ומתחברים בו פעם אחת.' },
+  claude: { name: 'Claude Code', how: 'אפליקציית Claude לבדה לא מספיקה. ב-Windows מריצים ב-PowerShell: irm https://claude.ai/install.ps1 | iex, ואז מקלידים claude ומתחברים עם המנוי.' },
+  'codex-cli': { name: 'Codex', how: 'אפליקציית שולחן העבודה לבדה לא מספיקה. ב-Windows מריצים ב-PowerShell: irm https://chatgpt.com/codex/install.ps1 | iex, ואז מקלידים codex login עם חשבון ChatGPT.' },
+  'agy-cli': { name: 'Antigravity', how: 'אפליקציית Antigravity לבדה לא מספיקה. ב-Windows מריצים ב-PowerShell: irm https://antigravity.google/cli/install.ps1 | iex, ואז מקלידים agy ומתחברים.' },
 };
 
 /** A tool on this computer besides Kiro: found or not, and how to get it. */

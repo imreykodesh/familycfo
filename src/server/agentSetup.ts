@@ -4,7 +4,7 @@ import { homedir } from 'os';
 import { delimiter, dirname, join } from 'path';
 import type { FastifyInstance } from 'fastify';
 import { APP_DIR, IN_DESKTOP, dataPath } from '../paths.js';
-import { findTool, toolModels, type LocalTool } from './localTools.js';
+import { INSTALL_HINT, findTool, toolModels, type LocalTool } from './localTools.js';
 
 /**
  * Connecting the chat's AI tools from the app itself, without a terminal:
@@ -660,7 +660,7 @@ export const GEMINI_DEFAULT_MODEL = 'gemini-flash-latest';
 
 /** A tool on this computer (Claude Code, Codex, Antigravity): the models of its own sign-in. Empty choice = its default. */
 async function localToolModels(tool: LocalTool, force: boolean): Promise<ModelList> {
-  if (!findTool(tool)) return { models: [], defaultModel: null, error: 'התוכנה לא מותקנת במחשב הזה (או שאינה ב-PATH). אחרי ההתקנה וההתחברות צריך להפעיל מחדש את האפליקציה' };
+  if (!findTool(tool)) return { models: [], defaultModel: null, error: `התוכנה לא מותקנת במחשב הזה. ${INSTALL_HINT[tool]}` };
   return cached(`local:${tool}`, force, async () => {
     try {
       return { models: await toolModels(tool), defaultModel: null, source: 'tool' };

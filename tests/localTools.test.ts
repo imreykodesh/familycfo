@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { delimiter, join } from 'path';
 import { findTool, localChat, readToolCalls, toolModels, toolPrompt } from '../src/server/localTools.js';
@@ -59,6 +59,22 @@ exit 0
     expect(second.choices[0].message.content).toBe('הוצאת 120 ש"ח');
   });
 
+  it('is found in its install folder when PATH does not have it', () => {
+    const win = process.platform === 'win32';
+    const key = win ? 'LOCALAPPDATA' : 'HOME';
+    const old = process.env[key];
+    process.env[key] = dir;
+    process.env.PATH = '';
+    try {
+      const folder = win ? join(dir, 'agy', 'bin') : join(dir, '.local', 'bin');
+      mkdirSync(folder, { recursive: true });
+      const exe = join(folder, win ? 'agy.exe' : 'agy');
+      writeFileSync(exe, '');
+      expect(findTool('agy-cli')).toBe(exe);
+    } finally {
+      if (old === undefined) delete process.env[key]; else process.env[key] = old;
+    }
+  });
   it('says clearly when a tool is not installed', async () => {
     process.env.PATH = dir;
     await expect(toolModels('agy-cli')).rejects.toThrow('לא מותקנת');

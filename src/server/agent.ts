@@ -10,6 +10,7 @@ import { POLICIES_DIR, REPORTS_DIR } from './routes/insurance.js';
 import { APP_DIR, IN_DESKTOP, dataPath } from '../paths.js';
 import { DIRECT_BASE, GEMINI_DEFAULT_MODEL, GEMINI_NO_CREDIT, accountKindOf, isGeminiNoCredit, findKiro, geminiApiKey, geminiCommand, geminiServer, isKeyProvider, isModelId, keyFits, kiroEnv, listModels, migrateAccountKey, modelSettingKey, providerKey, selectAntigravityDefaultModel, viaGateway, type KeyProvider } from './agentSetup.js';
 import { runAntigravityChat } from './antigravityAgent.js';
+import { findTool } from './localTools.js';
 import { localChat } from './localTools.js';
 import { dataCoverage } from '../analytics/balances.js';
 
@@ -213,7 +214,9 @@ function startClaude(db: DB, message: string, sessionId: string | undefined): Ru
     ...modelArgs(db, 'claude'),
     ...(sessionId ? ['--resume', sessionId] : []),
   ];
-  const child = spawn(process.env.CLAUDE_PATH || 'claude', args, { cwd: WORKDIR, env: claudeEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+  // an npm .cmd shim can't be spawned without a shell: then leave the plain name, as before
+  const found = findTool('claude');
+  const child = spawn(found && !/\.(cmd|bat)$/i.test(found) ? found : 'claude', args, { cwd: WORKDIR, env: claudeEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.end(message);
   return {
     child, lineMode: true,

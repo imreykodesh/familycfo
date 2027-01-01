@@ -9,7 +9,7 @@
 import { spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import { existsSync, mkdtempSync, rmSync } from 'fs';
-import { tmpdir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { delimiter, join } from 'path';
 
 export type LocalTool = 'codex-cli' | 'agy-cli' | 'claude';
@@ -17,12 +17,29 @@ const COMMANDS: Record<LocalTool, string> = { 'codex-cli': 'codex', 'agy-cli': '
 const IS_WIN = process.platform === 'win32';
 const SAFE_ARG = /^[\w.:=/@,-]*$/;
 
-/** The tool's executable on PATH (Windows: also .exe / .cmd shims of npm), or null. `CLAUDE_PATH` etc. win. */
+/** Where each tool's installer puts it: searched after PATH, so a tool installed while the app is open is still found. */
+function knownDirs(tool: LocalTool): string[] {
+  const home = homedir();
+  if (!IS_WIN) return [join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', join(home, '.npm-global', 'bin')];
+  const local = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local');
+  const npm = join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm');
+  const bin = join(home, '.local', 'bin');
+  if (tool === 'agy-cli') return [join(local, 'agy', 'bin'), bin];
+  if (tool === 'codex-cli') return [join(local, 'Programs', 'OpenAI', 'Codex', 'bin'), npm, bin];
+  return [bin, npm];
+}
+/** How to install a missing tool. */
+export const INSTALL_HINT: Record<LocalTool, string> = {
+  'agy-cli': 'אפליקציית Antigravity לבדה לא מספיקה. ב-Windows מריצים ב-PowerShell: irm https://antigravity.google/cli/install.ps1 | iex, ואז מקלידים agy ומתחברים',
+  'codex-cli': 'אפליקציית שולחן העבודה לבדה לא מספיקה. ב-Windows מריצים ב-PowerShell: irm https://chatgpt.com/codex/install.ps1 | iex, ואז מקלידים codex login',
+  claude: 'אפליקציית Claude לבדה לא מספיקה. ב-Windows מריצים ב-PowerShell: irm https://claude.ai/install.ps1 | iex, ואז מקלידים claude ומתחברים',
+};
+/** The tool's executable on PATH or in its install folder (Windows: also .exe / .cmd shims of npm), or null. `CLAUDE_PATH` etc. win. */
 export function findTool(tool: LocalTool): string | null {
   const custom = process.env[`${COMMANDS[tool].toUpperCase()}_PATH`];
   if (custom && existsSync(custom)) return custom;
   const names = IS_WIN ? ['.exe', '.cmd', '.bat', ''].map(ext => COMMANDS[tool] + ext) : [COMMANDS[tool]];
-  for (const dir of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
+  for (const dir of [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), ...knownDirs(tool)]) {
     for (const name of names) {
       const file = join(dir, name);
       if (existsSync(file)) return file;
@@ -89,7 +106,7 @@ export const MODEL_ID = /^[A-Za-z0-9][\w.:/@-]{0,99}$/;
 /** One answer in plain text. model '' = the tool's account default. */
 export async function toolComplete(tool: 'codex-cli' | 'agy-cli', model: string, prompt: string, signal?: AbortSignal): Promise<string> {
   const exe = findTool(tool);
-  if (!exe) throw new ToolError(`${NAMES[tool]}: התוכנה לא מותקנת במחשב`);
+  if (!exe) throw new ToolError(`${NAMES[tool]}: התוכנה לא מותקנת במחשב. ${INSTALL_HINT[tool]}`);
   const pick = model && MODEL_ID.test(model) ? ['--model', model] : [];
   if (tool === 'codex-cli') {
     const r = await runTool(exe, ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '--sandbox', 'read-only',
@@ -114,7 +131,7 @@ export interface ToolModel { id: string; name: string }
 /** The models of the tool's own sign-in (no tokens used). */
 export async function toolModels(tool: LocalTool): Promise<ToolModel[]> {
   const exe = findTool(tool);
-  if (!exe) throw new ToolError(`${NAMES[tool]}: התוכנה לא מותקנת במחשב`);
+  if (!exe) throw new ToolError(`${NAMES[tool]}: התוכנה לא מותקנת במחשב. ${INSTALL_HINT[tool]}`);
   if (tool === 'codex-cli') {
     const r = await runTool(exe, ['debug', 'models'], '', 40_000);
     if (r.code) throw toolFailure(NAMES[tool], r.err + r.out);
